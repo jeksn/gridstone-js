@@ -54,6 +54,8 @@ export class Hud {
   private readonly toolButton = el<HTMLButtonElement>('btn-tool');
   private readonly toolLabel = el('tool-label');
   private readonly readoutEl = el('readout');
+  private readonly toastEl = el('toast');
+  private toastTimer: number | null = null;
   private readonly overlayEl = el('overlay');
   private readonly overlayCard = this.overlayEl.querySelector('.card') as HTMLElement;
   private readonly overlayEyebrow = el('overlay-eyebrow');
@@ -74,6 +76,7 @@ export class Hud {
   }
 
   setPuzzle(name: string, index: number, total: number, size: { w: number; h: number; d: number }): void {
+    this.hideToast();
     this.nameEl.textContent = name;
     this.metaEl.textContent =
       `No. ${index + 1} of ${total} · ${size.w}×${size.h}×${size.d}`;
@@ -122,6 +125,26 @@ export class Hud {
     this.readoutEl.innerHTML =
       `(${cell.x + 1}, ${cell.y + 1}, ${cell.z + 1}) · ` +
       line('row', x) + ' · ' + line('col', z) + ' · ' + line('depth', v) + note;
+  }
+
+  /** Brief message above the readout, for feedback that must not be missed. */
+  toast(message: string, kind: 'error' | 'good' = 'error'): void {
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastEl.textContent = message;
+    this.toastEl.dataset.kind = kind;
+    this.toastEl.hidden = false;
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.hidden = true;
+      this.toastTimer = null;
+    }, 2600);
+  }
+
+  hideToast(): void {
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    this.toastEl.hidden = true;
   }
 
   showOverlay(content: OverlayContent): void {

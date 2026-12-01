@@ -76,6 +76,28 @@ const findVisibleTarget = (page) =>
     return null;
   });
 
+/** Screen point of the first cube that belongs to the sculpture. */
+const findVisibleSolid = (page) =>
+  page.evaluate(() => {
+    const app = window.__gridstone;
+    const { width, height, left, top } = app.canvas.getBoundingClientRect();
+    const p = app.game.puzzle;
+    for (let y = p.h - 1; y >= 0; y--) {
+      for (let z = p.d - 1; z >= 0; z--) {
+        for (let x = p.w - 1; x >= 0; x--) {
+          if (!p.isSolid(x, y, z)) continue;
+          const v = app.block.worldPosition(x, y, z);
+          v.project(app.stage.camera);
+          const cx = left + (v.x * 0.5 + 0.5) * width;
+          const cy = top + (-v.y * 0.5 + 0.5) * height;
+          const hit = app.pointer.cellAtClientPoint(cx, cy);
+          if (hit && hit.x === x && hit.y === y && hit.z === z) return [cx, cy];
+        }
+      }
+    }
+    return null;
+  });
+
 const centreOf = async (page) => {
   const box = await page.locator('#stage').boundingBox();
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -181,7 +203,8 @@ async function main() {
   const start = await readState(page);
   check('puzzle loaded from JSON', start.puzzle.length > 0 && start.hudName === start.puzzle,
     `${start.puzzle} ${start.dims.join('x')}`);
-  check('default puzzle is the 5x5x5 block', start.dims.join('') === '555', start.dims.join('x'));
+  check('starts on puzzle 1', start.puzzle === 'Cross' && start.dims.join('') === '333',
+    `${start.puzzle} ${start.dims.join('x')}`);
   check('HUD mirrors the board', start.hudToChisel === String(start.toChisel),
     `hud ${start.hudToChisel} / board ${start.toChisel}`);
   check('starts solid with full lives', start.status === 'playing' && start.lives === 3);
@@ -193,6 +216,87 @@ async function main() {
   const afterClick = await readState(page);
   check('click runs the current tool', afterClick.moves > start.moves || afterClick.lives < start.lives,
     `moves ${start.moves}->${afterClick.moves}, lives ${start.lives}->${afterClick.lives}`);
+
+  // 2b -------------------------------------------------- numbers & refusal
+  const numbers = await page.evaluate(() => {
+    const n = window.__gridstone.numbers;
+    return { faces: n.faceCount, meshes: n.object3d.children.length, visible: n.object3d.visible };
+  });
+  // A solid block shows exactly its outer shell: 2*(wh + wd + hd).
+  const shell = 2 * (start.dims[0] * start.dims[1] + start.dims[0] * start.dims[2]
+    + start.dims[1] * start.dims[2]);
+  check('clue numbers are printed on the block',
+    numbers.visible && numbers.faces === shell,
+    `${numbers.faces} faces (shell ${shell}) across ${numbers.meshes} digit meshes`);
+
+  // Chiselling a cube must print fresh numbers on the faces it opens. Digit
+  // counts can cancel out, so compare where every quad actually sits.
+  const signature = () =>
+    page.evaluate(() => {
+      const out = [];
+      for (const mesh of window.__gridstone.numbers.object3d.children) {
+        const m = mesh.instanceMatrix.array;
+        for (let i = 0; i < mesh.count; i++) {
+          const o = i * 16;
+          out.push(
+            `${mesh.name}@${m[o + 12].toFixed(2)},${m[o + 13].toFixed(2)},${m[o + 14].toFixed(2)}`,
+          );
+        }
+      }
+      return out.sort().join('|');
+    });
+  const signatureBefore = await signature();
+  const openTarget = await findVisibleTarget(page);
+  if (openTarget) {
+    await page.mouse.click(openTarget[0], openTarget[1]);
+    await page.waitForTimeout(120);
+    const signatureAfter = await signature();
+    check(
+      'numbers follow the carve',
+      signatureAfter !== signatureBefore,
+      `${signatureBefore.split('|').length} -> ${signatureAfter.split('|').length} numbers placed`,
+    );
+  }
+
+  // A refused chisel must say so: red flash on the cube and a written reason.
+  const beforeRefusal = await readState(page);
+  const solidTarget = await findVisibleSolid(page);
+  if (solidTarget) {
+    await page.mouse.click(solidTarget[0], solidTarget[1]);
+    await page.waitForTimeout(120);
+    const refusal = await page.evaluate(() => {
+      const app = window.__gridstone;
+      const toast = document.getElementById('toast');
+      const cols = app.block.mesh.instanceColor;
+      // The rejected cube is tinted red in the instance buffer.
+      let tinted = false;
+      if (cols) {
+        for (let i = 0; i < cols.array.length; i += 3) {
+          if (cols.array[i] > 0.8 && cols.array[i + 1] < 0.3 && cols.array[i + 2] < 0.35) {
+            tinted = true;
+            break;
+          }
+        }
+      }
+      return {
+        lives: app.game.lives,
+        toastHidden: toast.hidden,
+        toastOpacity: getComputedStyle(toast).opacity,
+        toastText: toast.textContent,
+        tinted,
+      };
+    });
+    check('a refused chisel costs a life and explains itself',
+      refusal.lives === beforeRefusal.lives - 1 &&
+        refusal.toastHidden === false &&
+        refusal.toastOpacity === '1' &&
+        /sculpture/.test(refusal.toastText) &&
+        refusal.tinted,
+      `lives ${beforeRefusal.lives}->${refusal.lives}, toast "${refusal.toastText}" ` +
+        `opacity ${refusal.toastOpacity}, cube tinted ${refusal.tinted}`);
+    await page.evaluate(() => window.__gridstone.restart());
+    await page.waitForTimeout(150);
+  }
 
   // 3 ---------------------------------------------------------------- drag
   const beforeDrag = await readState(page);

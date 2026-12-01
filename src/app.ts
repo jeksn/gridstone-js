@@ -2,6 +2,7 @@ import { CarveGame } from './logic/game';
 import { CubePuzzle } from './logic/puzzle';
 import type { CellPos, PuzzleJson, Tool } from './logic/types';
 import { BlockView } from './render/BlockView';
+import { ClueNumbers } from './render/ClueNumbers';
 import { PointerInput } from './render/PointerInput';
 import { Stage } from './render/Stage';
 import { Hud, overlayFor, type HudHover } from './ui/Hud';
@@ -21,6 +22,7 @@ export class App {
   private readonly pointer: PointerInput;
 
   private block: BlockView | null = null;
+  private numbers: ClueNumbers | null = null;
   private game!: CarveGame;
   private index = 0;
   private hovered: CellPos | null = null;
@@ -65,6 +67,10 @@ export class App {
       this.stage.scene.remove(this.block.mesh, this.block.hoverOutline);
       this.block.dispose();
     }
+    if (this.numbers) {
+      this.stage.scene.remove(this.numbers.object3d);
+      this.numbers.dispose();
+    }
 
     // The tool follows the player between puzzles.
     const tool: Tool = this.game?.tool ?? 'chisel';
@@ -73,9 +79,11 @@ export class App {
     this.overlayShown = false;
 
     this.block = new BlockView(puzzle);
-    this.stage.scene.add(this.block.mesh, this.block.hoverOutline);
+    this.numbers = new ClueNumbers(puzzle);
+    this.stage.scene.add(this.block.mesh, this.block.hoverOutline, this.numbers.object3d);
     this.stage.fitBlock(puzzle.w, puzzle.h, puzzle.d);
     this.block.sync(this.game.board);
+    this.numbers.sync(this.game.board);
 
     this.hud.setPuzzle(puzzle.name, wrapped, this.catalog.length, {
       w: puzzle.w,
@@ -93,6 +101,8 @@ export class App {
   private restart(): void {
     this.game.reset();
     this.block?.sync(this.game.board);
+    this.numbers?.setVisible(true);
+    this.numbers?.sync(this.game.board);
     this.pointer.resetHover();
     this.hud.hideOverlay();
     this.overlayShown = false;
@@ -148,8 +158,12 @@ export class App {
     if (!result.ok) return;
 
     if (result.wrong) {
-      // Refused: the cube is part of the sculpture and a life is gone.
-      this.block?.flash('#ff5f6b');
+      // Refused: the cube is part of the sculpture and a life is gone. Say so
+      // loudly — a silent refusal reads as a broken control.
+      this.block?.flashCell(cell);
+      this.hud.toast(
+        `That cube is part of the sculpture${game.lives === 1 ? ' — last life' : ' — life lost'}.`,
+      );
       this.updateStats();
       // The last life may just have been spent, so check for the lose state.
       this.maybeShowOverlay();
@@ -157,9 +171,17 @@ export class App {
     }
 
     if (tool === 'chisel') {
-      // The instance list changed, so rebuild the block.
+      // The instance list changed, so rebuild the block and its numbers.
       this.block?.sync(game.board);
+      this.numbers?.sync(game.board);
       this.pointer.resetHover();
+
+      if (result.solved) {
+        // Clean reveal: the sculpture, no annotations.
+        this.numbers?.setVisible(false);
+      } else if (result.autoPainted > 0) {
+        this.hud.toast('Line complete — the cubes in it are marked as keeps.', 'good');
+      }
     } else {
       this.block?.syncOne(game.board, cell);
       this.renderReadout();
@@ -231,6 +253,11 @@ export class App {
       this.stage.scene.remove(this.block.mesh, this.block.hoverOutline);
       this.block.dispose();
       this.block = null;
+    }
+    if (this.numbers) {
+      this.stage.scene.remove(this.numbers.object3d);
+      this.numbers.dispose();
+      this.numbers = null;
     }
     this.stage.dispose();
     this.canvas.remove();

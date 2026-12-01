@@ -368,6 +368,45 @@ button:focus-visible {
   color: var(--muted);
 }
 
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(64px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  max-width: min(420px, calc(100% - 32px));
+  padding: 9px 16px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  border-radius: 999px;
+  /* Saturated rather than dark: on a near-black stage a dark pill is invisible. */
+  border: 1px solid rgba(255, 120, 132, 0.85);
+  background: rgba(96, 30, 42, 0.96);
+  color: #ffe6e9;
+  box-shadow: 0 10px 34px rgba(255, 70, 90, 0.28), 0 2px 10px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(8px);
+  /* No entrance animation: this is a penalty notice, it has to be readable on
+     the frame it appears. An animated opacity left it invisible in practice. */
+  pointer-events: none;
+  z-index: 5;
+}
+
+.toast[data-kind='good'] {
+  border-color: rgba(255, 190, 120, 0.85);
+  background: rgba(88, 54, 20, 0.96);
+  color: #ffeada;
+  box-shadow: 0 10px 34px rgba(255, 150, 70, 0.24), 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+@media (max-width: 720px) {
+  .toast {
+    bottom: calc(196px + env(safe-area-inset-bottom));
+    font-size: 11px;
+  }
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

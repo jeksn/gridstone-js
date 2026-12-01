@@ -3,6 +3,7 @@ import { CubePuzzle } from '../src/logic/puzzle';
 import { CubeBoard } from '../src/logic/board';
 import { CarveGame } from '../src/logic/game';
 import type { PuzzleDefinition, PuzzleJson } from '../src/logic/types';
+import { exposedFaces, type FaceDir } from '../src/logic/faces';
 
 /*
  * These tests port `tests/run.lua`'s 3D section from the LÖVE original, keeping
@@ -335,5 +336,116 @@ describe('shipped puzzles', () => {
       expect(puzzle.totalSolid, path).toBeLessThan(puzzle.cellCount);
       expect(puzzle.totalSolid, path).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('exposed faces (the numbers on the block)', () => {
+  // The probe fixture is 3 wide x 2 high x 3 deep, solid on all sides, so a
+  // fresh board shows only the six outer shells.
+  const shellArea = (p: { w: number; h: number; d: number }) =>
+    2 * (p.w * p.h + p.w * p.d + p.h * p.d);
+
+  it('covers exactly the outer shell of a solid block', () => {
+    const board = new CubeBoard(probe);
+    const faces = exposedFaces(board);
+    expect(faces).toHaveLength(shellArea(probe));
+    // Nothing inside a 3x3 footprint is buried, but each face is unique.
+    const keys = new Set(faces.map((f) => `${f.x},${f.y},${f.z},${f.dir}`));
+    expect(keys.size).toBe(faces.length);
+  });
+
+  it('prints the clue of the line running into each face', () => {
+    const board = new CubeBoard(probe);
+    const faces = exposedFaces(board);
+    const at = (x: number, y: number, z: number, dir: FaceDir) =>
+      faces.find((f) => f.x === x && f.y === y && f.z === z && f.dir === dir);
+
+    // Only the outward faces of the corner cube are exposed: -x, -y, -z.
+    expect(at(0, 0, 0, '-x')?.clue).toBe(probe.clueX(0, 0));
+    expect(at(0, 0, 0, '-y')?.clue).toBe(probe.clueV(0, 0));
+    expect(at(0, 0, 0, '-z')?.clue).toBe(probe.clueZ(0, 0));
+    // Faces with a neighbour behind them are hidden, so they are not listed.
+    expect(at(0, 0, 0, '+x')).toBeUndefined();
+    expect(at(0, 0, 0, '+y')).toBeUndefined();
+
+    // Both ends of the same line carry the same number, seen from either side.
+    expect(at(2, 0, 0, '+x')?.clue).toBe(at(0, 0, 0, '-x')?.clue);
+  });
+
+  it('counts the solution, not the standing cubes', () => {
+    // A clue is the number of cubes of the *hidden shape* in the line, so it is
+    // fixed even while the board is still entirely solid. Recomputing it
+    // straight from the solution keeps the face query honest.
+    const board = new CubeBoard(probe);
+    const solutionCount = (
+      varies: 'x' | 'y' | 'z',
+      fixed: readonly [number, number],
+    ): number => {
+      let n = 0;
+      if (varies === 'x') {
+        for (let x = 0; x < probe.w; x++) n += probe.isSolid(x, fixed[0], fixed[1]) ? 1 : 0;
+      } else if (varies === 'z') {
+        for (let z = 0; z < probe.d; z++) n += probe.isSolid(fixed[0], fixed[1], z) ? 1 : 0;
+      } else {
+        for (let y = 0; y < probe.h; y++) n += probe.isSolid(fixed[0], y, fixed[1]) ? 1 : 0;
+      }
+      return n;
+    };
+
+    for (const face of exposedFaces(board)) {
+      const expected =
+        face.dir === '+x' || face.dir === '-x'
+          ? solutionCount('x', [face.y, face.z])
+          : face.dir === '+y' || face.dir === '-y'
+            ? solutionCount('y', [face.x, face.z])
+            : solutionCount('z', [face.x, face.y]);
+      expect(expected).toBe(face.clue);
+    }
+
+    // And the two really are different here, so the assertion above has teeth:
+    // the (x=0, y=0) line across z holds one shape cube out of three standing.
+    const backFace = exposedFaces(board).find(
+      (f) => f.x === 0 && f.y === 0 && f.z === 2 && f.dir === '+z',
+    );
+    expect(backFace?.clue).toBe(1);
+    expect(board.countLine('x', 0, 0)).toBe(probe.w);
+  });
+
+  it('opens new faces as cubes are chiselled away', () => {
+    const board = new CubeBoard(probe);
+    const before = exposedFaces(board).length;
+    // (1, 0, 1) is interior across x and z but sits on the bottom layer, so it
+    // currently shows exactly one face. Its five neighbours each gain one.
+    board.set(1, 0, 1, 0);
+    const after = exposedFaces(board);
+    expect(after.length).toBe(before - 1 + 5);
+
+    for (const [x, y, z, dir] of [
+      [0, 0, 1, '+x'],
+      [2, 0, 1, '-x'],
+      [1, 0, 0, '+z'],
+      [1, 0, 2, '-z'],
+      [1, 1, 1, '-y'],
+    ] as const) {
+      expect(
+        after.some((f) => f.x === x && f.y === y && f.z === z && f.dir === dir),
+        `${dir} face of ${x},${y},${z}`,
+      ).toBe(true);
+    }
+    // The removed cube contributes nothing.
+    expect(after.some((f) => f.x === 1 && f.y === 0 && f.z === 1)).toBe(false);
+  });
+
+  it('treats out-of-bounds as a visible face', () => {
+    const board = new CubeBoard(probe);
+    const corner = exposedFaces(board).filter(
+      (f) => f.x === 0 && f.y === 0 && f.z === 0,
+    );
+    // A corner cube exposes three faces: -x, -y, -z.
+    expect(corner.map((f) => f.dir).sort()).toEqual(['-x', '-y', '-z']);
+
+    // The whole top layer is visible from above.
+    const topFaces = exposedFaces(board).filter((f) => f.y === probe.h - 1 && f.dir === '+y');
+    expect(topFaces).toHaveLength(probe.w * probe.d);
   });
 });

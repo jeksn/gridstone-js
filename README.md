@@ -1,8 +1,9 @@
 # Gridstone Carve (three.js)
 
 A Picross 3D-style **carving** puzzle: each level is a solid block of cubes with a
-sculpture hidden inside. Chisel cubes away, guided by the clue numbers on every
-line, until only the sculpture is left standing.
+sculpture hidden inside. Every exposed cube face carries a number: how many cubes
+of the sculpture lie in the row running into the block from that face. Chisel
+away the cubes the numbers prove are empty, until only the sculpture stands.
 
 This is a port of the LÖVE/Lua game *Gridstone*'s 3D mode. The rules and the
 puzzle format come from the original; the presentation layer is rebuilt around
@@ -20,7 +21,10 @@ npm run dev          # http://localhost:5173
 - Raycast picking against the live instance list
 - Two tools — **chisel** (break) and **brush** (keep note) — with strict rules and
   three lives
-- Line clues for all three axes, with a live readout for the cube under the pointer
+- **Clue numbers printed on every exposed cube face**, as Picross 3D does — one
+  instanced quad per number, textured procedurally (no font or image files)
+- A refused chisel flashes the offending cube red and says why in a notice;
+  completed lines report that their cubes were marked
 - Win detection, auto-paint of satisfied lines, win/lose overlays
 - Seven puzzles loaded from JSON, including a 5×5×5
 - Desktop and touch input, responsive layout
@@ -52,10 +56,13 @@ src/
     types.ts        shared vocabulary (cells, axes, tools, status)
     puzzle.ts       CubePuzzle: shape + clue counts for all three axes
     board.ts        CubeBoard: marks, brush notes, line counts, win detection
+    faces.ts        which cube faces are visible, and the number each carries
     game.ts         CarveGame: tools, lives, strict-move rules, status
   render/           three.js presentation
     Stage.ts        renderer, lights, floor, orbit camera, framing
     BlockView.ts    InstancedMesh block + hover outline + picking
+    ClueNumbers.ts  clue numbers on every exposed face (one quad each)
+    layout.ts       shared block offset and cube size
     PointerInput.ts press/drag/long-press state machine
   ui/Hud.ts         DOM overlay
   puzzles/data/     generated puzzle JSON
@@ -121,6 +128,11 @@ block.
 
 Select a puzzle directly with `?p=07-cup` (by id) or `?i=3` (by position).
 
+The game starts at No. 1, and that matters. A fresh block is solid, so its outer
+faces all belong to the sculpture — chiselling the nearest corner is *always* a
+mistake. The numbers are what tell you otherwise: read a face, and if its number
+is smaller than the row behind it, part of that row has to go.
+
 ## Verifying
 
 ```bash
@@ -174,7 +186,8 @@ translation:
 
 ## Next steps
 
-- Numbers printed on the block's faces, as the original did
+- Numbers printed on the block's faces, as the original did — **done**; see
+  `src/logic/faces.ts` and `src/render/ClueNumbers.ts`
 - Outline post-processing to highlight the target silhouette
 - Camera tweens when switching puzzles, and a "continue" that remembers progress
 - Difficulty curve, medals, and a gallery of 6×6×6+ sculptures

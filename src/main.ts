@@ -18,17 +18,10 @@ function pickStartIndex(catalog: PuzzleJson[]): number {
     return byIndex - 1;
   }
 
-  // Default to the largest block, which is the most interesting first view.
-  let best = 0;
-  let bestCells = 0;
-  catalog.forEach((p, i) => {
-    const cells = p.size.w * p.size.h * p.size.d;
-    if (cells > bestCells) {
-      bestCells = cells;
-      best = i;
-    }
-  });
-  return best;
+  // Start at puzzle 1. A solid block's outer faces are all part of the
+  // sculpture, so the familiar first idea — "chisel the visible corner" — is
+  // always a mistake; the numbered puzzles in order are what teach the rule.
+  return 0;
 }
 
 function showFallback(): void {

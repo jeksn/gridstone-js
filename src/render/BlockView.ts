@@ -3,9 +3,12 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import type { CubeBoard } from '../logic/board';
 import type { CubePuzzle } from '../logic/puzzle';
 import type { CellPos } from '../logic/types';
+import { CUBE_SIZE, puzzleOffset } from './layout';
 
 const STONE = new THREE.Color('#67809f');
 const PAINTED = new THREE.Color('#ffb06a');
+/** Shown briefly on a cube whose chisel was refused. */
+export const REJECT_COLOR = new THREE.Color('#ff5a68');
 
 /**
  * Renders one puzzle's block as a single `InstancedMesh` and maps raycast hits
@@ -27,20 +30,18 @@ export class BlockView {
 
   /** instanceId -> cell, rebuilt in lockstep with the instance matrices. */
   private cells: CellPos[] = [];
+  /** Last board synced, so a flash can restore the correct colour. */
+  private board: CubeBoard | null = null;
 
   private static readonly dummy = new THREE.Object3D();
 
   constructor(puzzle: CubePuzzle) {
     // Centred on the origin so the camera can orbit the middle of the block.
-    this.offset = new THREE.Vector3(
-      -(puzzle.w - 1) / 2,
-      -(puzzle.h - 1) / 2,
-      -(puzzle.d - 1) / 2,
-    );
+    this.offset = puzzleOffset(puzzle);
 
     // Slightly inset with a soft bevel: the gaps read as cube seams and the
     // bevels catch the key light.
-    this.geometry = new RoundedBoxGeometry(0.94, 0.94, 0.94, 2, 0.07);
+    this.geometry = new RoundedBoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE, 2, 0.07);
     this.material = new THREE.MeshStandardMaterial({
       color: '#ffffff', // modulated per instance through instanceColor
       roughness: 0.72,
@@ -75,6 +76,7 @@ export class BlockView {
 
   /** Rewrite every instance from the board state. Cheap at prototype sizes. */
   sync(board: CubeBoard): void {
+    this.board = board;
     this.cells = board.presentCells();
     const { dummy } = BlockView;
     const count = this.cells.length;
@@ -96,11 +98,10 @@ export class BlockView {
 
   /** Repaint one cube after a brush stroke, without rebuilding the block. */
   syncOne(board: CubeBoard, cell: CellPos): void {
-    const instanceId = this.cells.findIndex(
-      (c) => c.x === cell.x && c.y === cell.y && c.z === cell.z,
-    );
+    this.board = board;
+    const instanceId = this.instanceOf(cell);
     if (instanceId < 0) return;
-    this.mesh.setColorAt(instanceId, board.isPainted(cell.x, cell.y, cell.z) ? PAINTED : STONE);
+    this.mesh.setColorAt(instanceId, this.paintOf(cell));
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
@@ -130,10 +131,35 @@ export class BlockView {
     this.hoverOutline.visible = true;
   }
 
-  /** Flash the outline (used for a rejected chisel). */
-  flash(color: string, durationMs = 340): void {
-    this.outlineMaterial.color.set(color);
-    window.setTimeout(() => this.outlineMaterial.color.set('#ffffff'), durationMs);
+  /** instanceId of a cell, or -1 when it is not standing. */
+  private instanceOf(cell: CellPos): number {
+    return this.cells.findIndex(
+      (c) => c.x === cell.x && c.y === cell.y && c.z === cell.z,
+    );
+  }
+
+  private paintOf(cell: CellPos): THREE.Color {
+    return this.board?.isPainted(cell.x, cell.y, cell.z) ? PAINTED : STONE;
+  }
+
+  /**
+   * Flash one cube red and fade back. This is how a refused chisel announces
+   * itself: the silent version was indistinguishable from a broken button.
+   */
+  flashCell(cell: CellPos, color: THREE.Color = REJECT_COLOR, durationMs = 480): void {
+    const id = this.instanceOf(cell);
+    if (id < 0) return;
+    this.mesh.setColorAt(id, color);
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+
+    window.setTimeout(() => {
+      // The block may have been rebuilt in the meantime; only restore if this
+      // instance still stands for the same cell.
+      const now = this.cells[id];
+      if (!now || now.x !== cell.x || now.y !== cell.y || now.z !== cell.z) return;
+      this.mesh.setColorAt(id, this.paintOf(cell));
+      if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    }, durationMs);
   }
 
   dispose(): void {
