@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#101319" />
+    <title>Gridstone Carve</title>
+    <meta
+      name="description"
+      content="A Picross 3D-style carving puzzle: chisel cubes out of a solid block to reveal the hidden sculpture."
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="stage" aria-label="3D puzzle block. Drag to rotate."></canvas>
+
+      <header class="bar bar--top">
+        <div class="title">
+          <p class="eyebrow">Gridstone Carve</p>
+          <h1 id="puzzle-name">…</h1>
+          <p class="meta" id="puzzle-meta">…</p>
+        </div>
+        <nav class="buttons">
+          <button id="btn-prev" type="button" title="Previous puzzle (←)" aria-label="Previous puzzle">‹</button>
+          <button id="btn-next" type="button" title="Next puzzle (→)" aria-label="Next puzzle">›</button>
+          <button id="btn-restart" type="button" title="Restart this puzzle (R)">Restart</button>
+        </nav>
+      </header>
+
+      <section class="panel" aria-label="Puzzle status">
+        <div class="stat">
+          <span class="stat__label">Lives</span>
+          <span class="lives" id="lives"></span>
+        </div>
+        <div class="stat">
+          <span class="stat__label">To chisel</span>
+          <span class="stat__value" id="to-chisel">0</span>
+        </div>
+        <div class="progress" role="progressbar" aria-labelledby="progress-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="progress__fill" id="progress"></div>
+        </div>
+        <span id="progress-label" class="visually-hidden">Carving progress</span>
+        <button id="btn-tool" class="tool" type="button" title="Swap tool (X)">
+          <span class="tool__dot" id="tool-dot"></span>
+          <span id="tool-label">Chisel</span>
+          <kbd>X</kbd>
+        </button>
+      </section>
+
+      <footer class="bar bar--bottom">
+        <p class="readout" id="readout">Point at a cube to see its lines.</p>
+        <p class="hint">
+          Drag to rotate &middot; click to use the tool &middot; right-click or long-press for the other tool
+        </p>
+      </footer>
+
+      <div class="overlay" id="overlay" hidden>
+        <div class="card" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+          <p class="eyebrow" id="overlay-eyebrow">Carved</p>
+          <h2 id="overlay-title">…</h2>
+          <p class="card__body" id="overlay-body">…</p>
+          <div class="card__buttons">
+            <button id="btn-again" type="button">Play again</button>
+            <button id="btn-continue" type="button">Next puzzle</button>
+          </div>
+        </div>
+      </div>
+
+      <p class="fallback" id="fallback" hidden>
+        This game needs WebGL, which this browser did not provide.
+      </p>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

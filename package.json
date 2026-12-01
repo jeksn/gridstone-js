@@ -1,0 +1,28 @@
+{
+  "name": "gridstone-carve-js",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Picross 3D / Gridstone Carve ported from LÖVE to three.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "export:puzzles": "node tools/export-puzzles.mjs",
+    "smoke": "node tools/smoke.mjs",
+    "shots": "node tools/shots.mjs"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.180.0",
+    "playwright": "^1.65.1",
+    "typescript": "^5.9.0",
+    "vite": "^7.1.0",
+    "vitest": "^3.2.0"
+  }
+}
