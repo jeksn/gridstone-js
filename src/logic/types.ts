@@ -6,6 +6,8 @@
  * tested headlessly and reused by any presentation layer.
  */
 
+import type { WorldId } from './worlds';
+
 /**
  * Grid coordinates. All are zero-based.
  *
@@ -52,4 +54,8 @@ export interface PuzzleDefinition {
 /** On-disk puzzle format written by `tools/export-puzzles.mjs`. */
 export interface PuzzleJson extends PuzzleDefinition {
   size: { w: number; h: number; d: number };
+  /** The setting this sculpture belongs to. */
+  world: WorldId;
+  /** Position within the world, ascending with difficulty. */
+  order: number;
 }

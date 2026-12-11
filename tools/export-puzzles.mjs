@@ -17,9 +17,14 @@
  * ...where blank lines separate layers, listed bottom-to-top, one string per
  * depth row (z), one character per x. `#` is a cube, anything else is empty.
  *
- * Output goes to src/puzzles/data/<id>.json, which the app globs in filename
- * order. The JSON keeps `layers` verbatim so puzzle data ports unchanged;
- * clues are derived at runtime by the logic layer.
+ * Output goes to src/puzzles/data/<id>.json, which the app globs. The JSON keeps
+ * `layers` verbatim so puzzle data ports unchanged; clues are derived at runtime
+ * by the logic layer.
+ *
+ * Worlds are directories: `puzzles/txt/` itself is the workshop, and a
+ * subdirectory such as `puzzles/txt/cafe/` names its world. The exporter adds
+ * `world` and `order` (the leading number of the filename) so the catalogue can
+ * group and sort without knowing anything about the filesystem.
  *
  *   node tools/export-puzzles.mjs [sourceDir] [outDir]
  */
@@ -31,6 +36,9 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = path.resolve(root, process.argv[2] ?? 'puzzles/txt');
 const outDir = path.resolve(root, process.argv[3] ?? 'src/puzzles/data');
+
+/** Must match `WORLD_ORDER` in src/logic/worlds.ts. */
+const KNOWN_WORLDS = new Set(['workshop', 'cafe', 'forest', 'night']);
 
 /** Mirrors loader.lua's `trim`. */
 const trim = (s) => s.replace(/^\s+/, '').replace(/\s+$/, '');
@@ -178,8 +186,40 @@ function reachability(layers) {
   return sealed;
 }
 
+/**
+ * Every `.txt` below `srcDir`, carrying the world it belongs to.
+ *
+ * A world is the top-level directory under `puzzles/txt`; files sitting directly
+ * in that root are the workshop, which keeps the original seven puzzles' ids
+ * (and therefore old saved progress) untouched.
+ */
+async function collect(dir, prefix = []) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const found = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      found.push(...(await collect(full, [...prefix, entry.name])));
+    } else if (entry.name.endsWith('.txt')) {
+      const world = prefix[0] ?? 'workshop';
+      const base = path.basename(entry.name, '.txt');
+      // A nested world directory still gets a stable, unique id.
+      const id = prefix.length === 0 ? base : `${prefix.join('-')}-${base}`;
+      const orderMatch = base.match(/^(\d+)/);
+      found.push({
+        file: full,
+        world,
+        id,
+        order: orderMatch ? Number(orderMatch[1]) : 999,
+      });
+    }
+  }
+  return found.sort((a, b) => a.file.localeCompare(b.file));
+}
+
 async function main() {
-  const files = (await readdir(srcDir)).filter((f) => f.endsWith('.txt')).sort();
+  const files = await collect(srcDir);
   if (!files.length) {
     console.error(`No .txt puzzles in ${srcDir}`);
     process.exit(1);
@@ -189,10 +229,18 @@ async function main() {
   await mkdir(outDir, { recursive: true });
 
   const problems = [];
-  for (const file of files) {
-    const text = await readFile(path.join(srcDir, file), 'utf8');
+  const seen = new Map();
+  for (const { file, world, id, order } of files) {
+    const text = await readFile(file, 'utf8');
     const parsed = parseCube(text);
-    const id = path.basename(file, '.txt');
+
+    if (!KNOWN_WORLDS.has(world)) {
+      problems.push(`${id}: unknown world "${world}" (expected ${[...KNOWN_WORLDS].join(', ')})`);
+    }
+    if (seen.has(id)) {
+      problems.push(`${id}: duplicate id (also ${seen.get(id)})`);
+    }
+    seen.set(id, file);
 
     const found = validate(id, parsed);
     problems.push(...found);
@@ -209,6 +257,8 @@ async function main() {
     const json = {
       id,
       name: parsed.name,
+      world,
+      order,
       size: { w, h, d },
       layers: parsed.layers,
     };
@@ -217,8 +267,8 @@ async function main() {
     const c = clues(parsed.layers);
     const total = c.v.flat().reduce((a, b) => a + b, 0);
     console.log(
-      `  ${id.padEnd(12)} ${parsed.name.padEnd(10)} ${w}x${h}x${d}  ` +
-        `${total} cubes to find, ${w * h * d - total} to chisel`,
+      `  ${id.padEnd(22)} ${parsed.name.padEnd(10)} ${w}x${h}x${d}  ` +
+        `${world.padEnd(8)} ${total} cubes to find, ${w * h * d - total} to chisel`,
     );
   }
 

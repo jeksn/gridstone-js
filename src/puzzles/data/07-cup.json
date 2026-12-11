@@ -1,6 +1,8 @@
 {
   "id": "07-cup",
   "name": "Cup",
+  "world": "workshop",
+  "order": 7,
   "size": {
     "w": 5,
     "h": 5,

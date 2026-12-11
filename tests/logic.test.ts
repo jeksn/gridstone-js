@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { CubePuzzle } from '../src/logic/puzzle';
+import { CubePuzzle, runsOf } from '../src/logic/puzzle';
 import { CubeBoard } from '../src/logic/board';
 import { CarveGame } from '../src/logic/game';
 import type { PuzzleDefinition, PuzzleJson } from '../src/logic/types';
-import { exposedFaces, type FaceDir } from '../src/logic/faces';
+import { exposedFaces, runsForFace, type FaceDir } from '../src/logic/faces';
+import { Progress } from '../src/logic/progress';
+import { WORLD_ORDER, WORLDS, isWorldId } from '../src/logic/worlds';
 
 /*
  * These tests port `tests/run.lua`'s 3D section from the LÖVE original, keeping
@@ -339,6 +341,94 @@ describe('shipped puzzles', () => {
   });
 });
 
+describe('world catalogue', () => {
+  it('assigns every shipped puzzle to a known world', () => {
+    for (const { path, json } of shipped) {
+      expect(isWorldId(json.world), path).toBe(true);
+      expect(Number.isInteger(json.order), path).toBe(true);
+    }
+  });
+
+  it('puts every world on the map', () => {
+    const worlds = new Set(shipped.map(({ json }) => json.world));
+    for (const id of WORLD_ORDER) {
+      expect(worlds.has(id), id).toBe(true);
+      expect(WORLDS[id].name.length, id).toBeGreaterThan(0);
+    }
+  });
+
+  it('orders each world without duplicates', () => {
+    for (const id of WORLD_ORDER) {
+      const orders = shipped
+        .filter(({ json }) => json.world === id)
+        .map(({ json }) => json.order)
+        .sort((a, b) => a - b);
+      expect(new Set(orders).size, id).toBe(orders.length);
+    }
+  });
+});
+
+describe('run clues (1 2 1)', () => {
+  it('reads a line into runs', () => {
+    expect(runsOf([1, 1, 0, 1])).toEqual([2, 1]);
+    expect(runsOf([0, 1, 0, 1, 0])).toEqual([1, 1]);
+    expect(runsOf([1, 1, 1])).toEqual([3]);
+    expect(runsOf([0, 0, 0])).toEqual([]);
+  });
+
+  it('matches the total, which is what the faces print today', () => {
+    const board = new CubeBoard(probe);
+    for (const face of exposedFaces(board)) {
+      const sum = face.runs.reduce((a, b) => a + b, 0);
+      expect(sum, `${face.x},${face.y},${face.z} ${face.dir}`).toBe(face.clue);
+    }
+  });
+
+  it('reads the same line in opposite order from its two ends', () => {
+    // The probe's z=0 row of the bottom layer is `##.`, so a `[2]` line is not
+    // enough to show direction — use the x line at (y=0, z=0): `##.` too. The
+    // z line at (x=0, y=0) is `#..`, likewise single. So assert the invariant
+    // instead: whatever the pattern is, the two ends of one line mirror.
+    const board = new CubeBoard(probe);
+    for (const face of exposedFaces(board)) {
+      const opposite: FaceDir =
+        face.dir === '+x' ? '-x'
+        : face.dir === '-x' ? '+x'
+        : face.dir === '+y' ? '-y'
+        : face.dir === '-y' ? '+y'
+        : face.dir === '+z' ? '-z'
+        : '+z';
+      const mirrored = runsForFace(probe, face.x, face.y, face.z, opposite);
+      expect([...mirrored].reverse()).toEqual([...face.runs]);
+    }
+  });
+
+  it('carries a multi-run pattern where the shape has a gap', () => {
+    // One row of `#.#` is the canonical gapped clue: two runs of one, total two.
+    const gapped = new CubePuzzle({
+      id: 'gapped',
+      name: 'Gapped',
+      layers: [['#.#'], ['...'], ['...']],
+    });
+    expect(gapped.clueX(0, 0)).toBe(2);
+    expect(gapped.runsX(0, 0)).toEqual([1, 1]);
+    // Two equal runs read the same from either end.
+    expect(runsForFace(gapped, 0, 0, 0, '-x')).toEqual([1, 1]);
+    expect(runsForFace(gapped, 0, 0, 0, '+x')).toEqual([1, 1]);
+
+    // An uneven pattern is the case where direction matters: `##.#` is `2 1`
+    // from the low end and `1 2` from the high end.
+    const uneven = new CubePuzzle({
+      id: 'uneven',
+      name: 'Uneven',
+      layers: [['##.#'], ['....'], ['....']],
+    });
+    expect(uneven.runsX(0, 0)).toEqual([2, 1]);
+    expect(runsForFace(uneven, 0, 0, 0, '-x')).toEqual([2, 1]);
+    expect(runsForFace(uneven, 0, 0, 0, '+x')).toEqual([1, 2]);
+  });
+});
+
 describe('exposed faces (the numbers on the block)', () => {
   // The probe fixture is 3 wide x 2 high x 3 deep, solid on all sides, so a
   // fresh board shows only the six outer shells.
@@ -436,6 +526,34 @@ describe('exposed faces (the numbers on the block)', () => {
     expect(after.some((f) => f.x === 1 && f.y === 0 && f.z === 1)).toBe(false);
   });
 
+  it('turns a hidden neighbour into a cut face with the full line clue', () => {
+    const board = new CubeBoard(probe);
+    // Hide the x=2 layer. The x=1 cube is now the end of the visible block, so
+    // its +x face becomes the cut surface the player can chisel from.
+    const sliced = exposedFaces(board, (x) => x < 2);
+    expect(sliced.some((f) => f.x === 2)).toBe(false);
+
+    const cut = sliced.find(
+      (f) => f.x === 1 && f.y === 0 && f.z === 0 && f.dir === '+x',
+    );
+    expect(cut).toBeDefined();
+    // The clue counts the whole line, including the cube hidden by the slice.
+    expect(cut?.clue).toBe(probe.clueX(0, 0));
+    expect(cut?.remaining).toBe(board.countLine('x', 0, 0));
+    // The opposite end of the line is unchanged.
+    expect(sliced.some((f) => f.x === 0 && f.y === 0 && f.z === 0 && f.dir === '-x'))
+      .toBe(true);
+
+    // The same applies to a height slice: the top face of the y=0 layer is the
+    // new cut, and its vertical clue still describes the full column.
+    const heightSliced = exposedFaces(board, (_x, y) => y < 1);
+    const top = heightSliced.find(
+      (f) => f.x === 0 && f.y === 0 && f.z === 0 && f.dir === '+y',
+    );
+    expect(top?.clue).toBe(probe.clueV(0, 0));
+    expect(heightSliced.some((f) => f.y === 1)).toBe(false);
+  });
+
   it('treats out-of-bounds as a visible face', () => {
     const board = new CubeBoard(probe);
     const corner = exposedFaces(board).filter(
@@ -447,5 +565,103 @@ describe('exposed faces (the numbers on the block)', () => {
     // The whole top layer is visible from above.
     const topFaces = exposedFaces(board).filter((f) => f.y === probe.h - 1 && f.dir === '+y');
     expect(topFaces).toHaveLength(probe.w * probe.d);
+  });
+
+  it('reports how much of each line is left, and when it is settled', () => {
+    const board = new CubeBoard(probe);
+    // Solid board: every line is full, and no clue covers a full line, so
+    // nothing is settled before the first chisel.
+    const fresh = exposedFaces(board);
+    const fullLength = (dir: FaceDir) =>
+      dir === '+x' || dir === '-x' ? probe.w : dir === '+y' || dir === '-y' ? probe.h : probe.d;
+    expect(fresh.every((f) => f.remaining === fullLength(f.dir))).toBe(true);
+    expect(fresh.some((f) => f.settled)).toBe(false);
+
+    // Carve the z-line at (x=0, y=0) down to its one-cube solution.
+    expect(probe.clueZ(0, 0)).toBe(1);
+    board.set(0, 0, 1, 0);
+    board.set(0, 0, 2, 0);
+
+    const faces = exposedFaces(board);
+    const settledFace = faces.find((f) => f.x === 0 && f.y === 0 && f.z === 0 && f.dir === '-z');
+    expect(settledFace?.remaining).toBe(1);
+    expect(settledFace?.clue).toBe(1);
+    expect(settledFace?.settled).toBe(true);
+
+    // The x-line at (y=0, z=0) still holds three cubes against a clue of two:
+    // that is the deduction the player still owes, so it stays open.
+    const openFace = faces.find((f) => f.x === 0 && f.y === 0 && f.z === 0 && f.dir === '-x');
+    expect(openFace?.clue).toBe(2);
+    expect(openFace?.remaining).toBe(3);
+    expect(openFace?.settled).toBe(false);
+  });
+});
+
+describe('progress record', () => {
+  /** In-memory stand-in for localStorage. */
+  const fakeStorage = () => {
+    const map = new Map<string, string>();
+    return {
+      map,
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, v),
+    };
+  };
+
+  it('starts empty and records a solve', () => {
+    const store = fakeStorage();
+    const progress = new Progress(store);
+    expect(progress.isSolved('01-cross')).toBe(false);
+    expect(progress.solvedCount).toBe(0);
+
+    progress.recordSolve('01-cross', 12);
+    expect(progress.isSolved('01-cross')).toBe(true);
+    expect(progress.recordOf('01-cross')?.moves).toBe(12);
+    expect(progress.solvedCount).toBe(1);
+  });
+
+  it('survives a reload through the same storage', () => {
+    const store = fakeStorage();
+    new Progress(store).recordSolve('02-chair', 9);
+    const reloaded = new Progress(store);
+    expect(reloaded.isSolved('02-chair')).toBe(true);
+    expect(reloaded.recordOf('02-chair')?.moves).toBe(9);
+  });
+
+  it('keeps the best (fewest) move count', () => {
+    const progress = new Progress(fakeStorage());
+    progress.recordSolve('01-cross', 20);
+    progress.recordSolve('01-cross', 14);
+    expect(progress.recordOf('01-cross')?.moves).toBe(14);
+    // A worse run must not overwrite the record.
+    progress.recordSolve('01-cross', 30);
+    expect(progress.recordOf('01-cross')?.moves).toBe(14);
+  });
+
+  it('ignores corrupt data instead of crashing', () => {
+    const store = fakeStorage();
+    store.setItem('gridstone-carve.progress', '{not json');
+    const progress = new Progress(store);
+    expect(progress.solvedCount).toBe(0);
+    // And it can still save afterwards.
+    progress.recordSolve('01-cross', 5);
+    expect(new Progress(store).isSolved('01-cross')).toBe(true);
+  });
+
+  it('works with no storage at all', () => {
+    // Private browsing and disabled storage look like this.
+    const progress = new Progress(null);
+    expect(progress.available).toBe(false);
+    expect(() => progress.recordSolve('01-cross', 5)).not.toThrow();
+    expect(progress.isSolved('01-cross')).toBe(true); // held in memory for the session
+  });
+
+  it('clears', () => {
+    const store = fakeStorage();
+    const progress = new Progress(store);
+    progress.recordSolve('01-cross', 5);
+    progress.clear();
+    expect(progress.solvedCount).toBe(0);
+    expect(new Progress(store).solvedCount).toBe(0);
   });
 });

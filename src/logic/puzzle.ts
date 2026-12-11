@@ -1,6 +1,28 @@
 import type { PuzzleDefinition, PuzzleJson } from './types';
 
 /**
+ * Run lengths of the cubes in one line, in the order they are read: a line of
+ * `#..#` is `[1, 1]`, and `##.#` is `[2, 1]`.
+ *
+ * This is the ordinary nonogram clue. A run pattern says strictly more than the
+ * total does — `[1, 1]` in a five-cube line fixes where both cubes can be, which
+ * a total of 2 does not.
+ */
+export function runsOf(values: readonly number[]): number[] {
+  const runs: number[] = [];
+  let run = 0;
+  for (const value of values) {
+    if (value > 0) run++;
+    else if (run > 0) {
+      runs.push(run);
+      run = 0;
+    }
+  }
+  if (run > 0) runs.push(run);
+  return runs;
+}
+
+/**
  * A sculpture puzzle: the hidden shape plus the line clues the player deduces
  * it from.
  *
@@ -30,6 +52,11 @@ export class CubePuzzle {
   private readonly vClues: Uint8Array; // (z, x) -> count over y: length d*w
   private readonly xClues: Uint8Array; // (y, z) -> count over x: length h*d
   private readonly zClues: Uint8Array; // (y, x) -> count over z: length h*w
+
+  /** The same lines as run patterns, for the nonogram-style clue. */
+  private readonly vRuns: number[][]; // (z, x)
+  private readonly xRuns: number[][]; // (y, z)
+  private readonly zRuns: number[][]; // (y, x)
 
   constructor(def: PuzzleDefinition) {
     const { layers } = def;
@@ -87,6 +114,34 @@ export class CubePuzzle {
         }
       }
     }
+
+    // Run patterns, read along each line's own axis in index order. A face on the
+    // far end of a line sees them reversed; `faces.ts` does that flip, so the
+    // patterns stay canonical here.
+    const line = (count: number, at: (i: number) => number) => {
+      const values: number[] = [];
+      for (let i = 0; i < count; i++) values.push(at(i));
+      return runsOf(values);
+    };
+
+    this.vRuns = [];
+    for (let z = 0; z < this.d; z++) {
+      for (let x = 0; x < this.w; x++) {
+        this.vRuns[z * this.w + x] = line(this.h, (y) => this.solution[this.index(x, y, z)]);
+      }
+    }
+    this.xRuns = [];
+    for (let y = 0; y < this.h; y++) {
+      for (let z = 0; z < this.d; z++) {
+        this.xRuns[y * this.d + z] = line(this.w, (x) => this.solution[this.index(x, y, z)]);
+      }
+    }
+    this.zRuns = [];
+    for (let y = 0; y < this.h; y++) {
+      for (let x = 0; x < this.w; x++) {
+        this.zRuns[y * this.w + x] = line(this.d, (z) => this.solution[this.index(x, y, z)]);
+      }
+    }
   }
 
   /** Flat array index for a cell, matching the source's `[y][z][x]` nesting. */
@@ -123,6 +178,28 @@ export class CubePuzzle {
     if (axis === 'v') return this.clueV(a, b);
     if (axis === 'x') return this.clueX(a, b);
     return this.clueZ(a, b);
+  }
+
+  /** Run lengths of the vertical line through (x, *, z), bottom to top. */
+  runsV(x: number, z: number): readonly number[] {
+    return this.vRuns[z * this.w + x] ?? [];
+  }
+
+  /** Run lengths of the x-axis line through (*, y, z), low x to high x. */
+  runsX(y: number, z: number): readonly number[] {
+    return this.xRuns[y * this.d + z] ?? [];
+  }
+
+  /** Run lengths of the z-axis line through (x, y, *), low z to high z. */
+  runsZ(x: number, y: number): readonly number[] {
+    return this.zRuns[y * this.w + x] ?? [];
+  }
+
+  /** The run pattern for one line, given its axis. */
+  runs(axis: 'v' | 'x' | 'z', a: number, b: number): readonly number[] {
+    if (axis === 'v') return this.runsV(a, b);
+    if (axis === 'x') return this.runsX(a, b);
+    return this.runsZ(a, b);
   }
 
   /** Total cells in the block — how many the player starts with. */

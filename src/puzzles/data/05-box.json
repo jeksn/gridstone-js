@@ -1,6 +1,8 @@
 {
   "id": "05-box",
   "name": "Box",
+  "world": "workshop",
+  "order": 5,
   "size": {
     "w": 4,
     "h": 4,

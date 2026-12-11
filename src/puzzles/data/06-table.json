@@ -1,6 +1,8 @@
 {
   "id": "06-table",
   "name": "Table",
+  "world": "workshop",
+  "order": 6,
   "size": {
     "w": 3,
     "h": 4,
