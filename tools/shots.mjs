@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 /**
- * Visual review shots: sets up a few states and screenshots them so the look
- * can be judged without playing by hand.
+ * Visual review shots. Sets up a few states and screenshots them so the look can
+ * be judged without playing by hand.
  *
  *    node tools/shots.mjs [url]
  *
  * Writes .shots/*.png
+ *
+ * Deliberately uses ONE page: extra tabs get throttled in a headless browser and
+ * then return stale frames, which silently hides exactly the state changes these
+ * shots exist to show.
  */
 
 import { chromium } from 'playwright';
@@ -14,38 +18,72 @@ import { mkdir } from 'node:fs/promises';
 const url = process.argv[2] ?? 'http://localhost:4173/';
 const outDir = '.shots';
 
-/** Aim the camera at a friendly three-quarter view. */
-async function frame(page, azimuth = 0.72, elevation = 0.62, distance = 1) {
-  await page.evaluate(
-    ([az, el, dist]) => {
-      const app = window.__gridstone;
-      const p = app.game.puzzle;
-      const radius = 0.5 * Math.hypot(p.w, p.h, p.d) + 0.5;
-      const d = radius * 4.2 * dist;
-      app.stage.camera.position.set(
-        Math.cos(az) * Math.cos(el) * d,
-        Math.sin(el) * d,
-        Math.sin(az) * Math.cos(el) * d,
-      );
-      app.stage.controls.update();
-    },
-    [azimuth, elevation, distance],
-  );
-  await page.waitForTimeout(350);
-}
-
 await mkdir(outDir, { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+
 await page.goto(url, { waitUntil: 'networkidle' });
-await page.waitForFunction(() => window.__gridstone !== undefined);
+await page.waitForFunction(() => window.__gridstone !== undefined, { polling: 100 });
+await page.waitForTimeout(900);
+
+// 1 — the start screen, with the block drifting behind it.
+await page.screenshot({ path: `${outDir}/20-menu.png` });
+
+// 1b — the rules card, now its own modal instead of a list on the menu.
+await page.locator('#menu-help').click();
+await page.waitForTimeout(250);
+await page.screenshot({ path: `${outDir}/20b-help.png` });
+await page.locator('#help-close').click();
+await page.waitForTimeout(150);
+
+// 2 — play puzzle 1: stone texture, numbers, default framing.
+await page.locator('.level[data-index="0"]').click();
 await page.waitForTimeout(500);
+await page.screenshot({ path: `${outDir}/21-textured.png` });
 
-// 1 — untouched 5x5x5 in the app's own default framing.
-await page.screenshot({ path: `${outDir}/01-block.png` });
+// 3 — hover: a specific face should light up.
+await page.mouse.move(690, 420);
+await page.waitForTimeout(180);
+console.log(
+  'hover:',
+  await page.evaluate(() => ({
+    glow: window.__gridstone.block.faceGlow.visible,
+    faces: window.__gridstone.numbers.faceCount,
+  })),
+);
+await page.screenshot({ path: `${outDir}/22-hover.png` });
 
-// 2 — a refused chisel, on the foreground page with a real click so the frame
-// actually repaints. Both the cube flash and the toast must be visible.
+// 4 — partly carved, with keep-notes: brush colour against the stone.
+await page.evaluate(() => {
+  const app = window.__gridstone;
+  const g = app.game;
+  const p = g.puzzle;
+  let broken = 0;
+  for (let y = 0; y < p.h && broken < 8; y++)
+    for (let z = 0; z < p.d && broken < 8; z++)
+      for (let x = 0; x < p.w && broken < 8; x++)
+        if (!p.isSolid(x, y, z) && g.chisel(x, y, z).ok) broken++;
+  app.block.sync(g.board);
+  app.numbers.sync(g.board);
+  for (let z = 0; z < p.d; z++) g.brush(1, p.h - 1, z);
+  app.block.sync(g.board);
+});
+await page.waitForTimeout(300);
+await page.screenshot({ path: `${outDir}/23-carved.png` });
+
+// 5 — the 5x5x5, to check numbers and texture at a larger size.
+await page.evaluate(() => window.__gridstone.openMenu?.());
+await page.waitForTimeout(200);
+await page.evaluate(() => document.getElementById('menu').hidden = true);
+await page.goto(`${url}?p=07-cup`, { waitUntil: 'networkidle' });
+await page.waitForFunction(() => window.__gridstone !== undefined, { polling: 100 });
+await page.waitForTimeout(700);
+await page.locator('.level[data-index="6"]').click();
+await page.waitForTimeout(600);
+await page.screenshot({ path: `${outDir}/24-cup.png` });
+
+// 6 — a refused chisel: red cube plus a readable notice.
 const solid = await page.evaluate(() => {
   const app = window.__gridstone;
   const p = app.game.puzzle;
@@ -58,125 +96,71 @@ const solid = await page.evaluate(() => {
         v.project(app.stage.camera);
         const cx = left + (v.x * 0.5 + 0.5) * width;
         const cy = top + (-v.y * 0.5 + 0.5) * height;
-        const hit = app.pointer.cellAtClientPoint(cx, cy);
-        if (hit && hit.x === x && hit.y === y && hit.z === z) return { cx, cy };
+        const hit = app.pointer.hitAtClientPoint(cx, cy);
+        if (hit && hit.cell.x === x && hit.cell.y === y && hit.cell.z === z) return { cx, cy };
       }
   return null;
 });
 if (solid) {
+  await page.mouse.move(solid.cx, solid.cy);
+  await page.waitForTimeout(120);
   await page.mouse.click(solid.cx, solid.cy);
-  await page.waitForTimeout(140);
+  await page.waitForTimeout(120);
+
+  // The notice is short-lived by design and a capture of this scene takes
+  // seconds under software GL, so a frame may well arrive after it has gone.
+  // Smoke proves the notice is raised; these shots only show it when they catch
+  // it. The box is reported either way, so a missing pill is never mistaken for
+  // a missing notice.
+  const notice = await page.evaluate(() => {
+    const toast = document.getElementById('toast');
+    const box = toast.getBoundingClientRect();
+    return { hidden: toast.hidden, box: [Math.round(box.width), Math.round(box.height)] };
+  });
+  await page.screenshot({ path: `${outDir}/25-refused.png` });
   console.log(
-    'refused chisel:',
-    await page.evaluate(() => {
-      const toast = document.getElementById('toast');
-      return {
-        lives: window.__gridstone.game.lives,
-        toastHidden: toast.hidden,
-        toastOpacity: getComputedStyle(toast).opacity,
-        toastText: toast.textContent,
-      };
-    }),
+    'refused:',
+    await page.evaluate(() => ({
+      lives: window.__gridstone.game.lives,
+      toast: document.getElementById('toast').textContent,
+    })),
+    `notice box ${notice.box.join('x')}${notice.hidden ? ' (already gone)' : ''}`,
   );
-  await page.screenshot({ path: `${outDir}/09-refused.png` });
 }
 
-// 3 — partly carved, with keep-notes: the brush colour against the stone.
-await page.evaluate(() => {
-  const app = window.__gridstone;
-  const g = app.game;
-  // Chisel a shaft down the middle so the cavity is visible from above.
-  for (let y = 4; y >= 2; y--)
-    for (let z = 1; z <= 3; z++)
-      for (let x = 1; x <= 3; x++) g.chisel(x, y, z);
-  // Mark a few rim keeps.
-  for (let z = 0; z <= 4; z++) g.brush(z, 4, 0);
-  g.brush(2, 4, 4);
-  app.block.sync(g.board);
-});
-await frame(page, 0.72, 0.85);
-await page.screenshot({ path: `${outDir}/02-carved.png` });
-
-// 3 — close on the cavity, straight-ish down.
-await frame(page, 1.2, 1.15, 0.82);
-await page.screenshot({ path: `${outDir}/03-close.png` });
-
-// 4 — hover state and the readout.
-await frame(page, 0.9, 0.5);
-await page.evaluate(() => window.__gridstone.handleHover({ x: 2, y: 4, z: 0 }));
-await page.screenshot({ path: `${outDir}/04-hover.png` });
-
-// 5 — a small puzzle, to check framing scales down.
-await page.keyboard.press('n');
-await page.keyboard.press('n');
+// 7 — mobile: the in-game HUD and the start screen at phone width.
+await page.setViewportSize({ width: 390, height: 844 });
+await page.waitForTimeout(500);
+await page.screenshot({ path: `${outDir}/26-phone-hud.png` });
+await page.locator('#btn-levels').click();
 await page.waitForTimeout(400);
-await frame(page, 0.72, 0.6);
-await page.screenshot({ path: `${outDir}/05-small.png` });
+await page.screenshot({ path: `${outDir}/27-phone-menu.png` });
 
-// 6 — the 5x5x5 with its clue numbers, plus a refused chisel.
-const cup = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
-await cup.goto(`${url}?p=07-cup`, { waitUntil: 'networkidle' });
-// Without focus the page's compositor stops painting and screenshots come back
-// stale, which silently hides exactly the state changes this shot exists to show.
-await cup.bringToFront();
-await cup.waitForFunction(() => window.__gridstone !== undefined, { polling: 100 });
-await cup.waitForTimeout(600);
-console.log(
-  'cup numbers:',
-  await cup.evaluate(() => {
-    const n = window.__gridstone.numbers;
-    return `${n.faceCount} faces across ${n.object3d.children.length} digit meshes`;
-  }),
-);
-await cup.screenshot({ path: `${outDir}/07-numbers-cup.png` });
+// 8 — the worlds. Each one is a scene plus a light rig, so all four have to be
+// checkable without editing code.
+await page.setViewportSize({ width: 1280, height: 800 });
+for (const world of ['cafe', 'forest', 'night']) {
+  await page.goto(`${url}?world=${world}`, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => window.__gridstone !== undefined, { polling: 100 });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${outDir}/28-world-${world}-menu.png` });
+  const first = await page.evaluate(
+    (w) => window.__gridstone.catalog.findIndex((p) => p.world === w),
+    world,
+  );
+  await page.locator(`.level[data-index="${first}"]`).click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${outDir}/28-world-${world}.png` });
+}
 
-// A refused chisel must be visibly refused, not silently ignored.
-const refusal = await cup.evaluate(() => {
-  const app = window.__gridstone;
-  // The corner nearest the camera, so a flash cannot hide behind the block.
-  const cell = { x: 4, y: 4, z: 4 };
-  const before = { lives: app.game.lives, solid: app.game.puzzle.isSolid(cell.x, cell.y, cell.z) };
-  app.handleAction(cell, false);
-  const toast = document.getElementById('toast');
-  const style = getComputedStyle(toast);
-  const rect = toast.getBoundingClientRect();
-  return {
-    before,
-    livesAfter: app.game.lives,
-    toastHidden: toast.hidden,
-    toastText: toast.textContent,
-    display: style.display,
-    opacity: style.opacity,
-    visibility: style.visibility,
-    rect: { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) },
-  };
-});
-console.log('refusal:', JSON.stringify(refusal, null, 1));
-await cup.waitForTimeout(140);
-console.log(
-  'after 140ms:',
-  await cup.evaluate(() => {
-    const app = window.__gridstone;
-    const toast = document.getElementById('toast');
-    const style = getComputedStyle(toast);
-    // Is the cube nearest the camera actually tinted in the instance buffer?
-    const cols = app.block.mesh.instanceColor;
-    const id = app.block.cells.findIndex((c) => c.x === 4 && c.y === 4 && c.z === 4);
-    return {
-      opacity: style.opacity,
-      display: style.display,
-      id,
-      instanceColor: cols && id >= 0 ? Array.from(cols.array.slice(id * 3, id * 3 + 3)).map((v) => v.toFixed(2)) : null,
-    };
-  }),
-);
-await cup.screenshot({ path: `${outDir}/08-refused.png` });
-
-// 7 — mobile layout, reusing the cup page: a third tab gets its timers
-// throttled, which starves the first-frame wait.
-await cup.setViewportSize({ width: 390, height: 844 });
-await cup.waitForTimeout(500);
-await cup.screenshot({ path: `${outDir}/06-phone.png` });
+// 9 — run clues on the faces. Gapped lines are the whole point of them, so this
+// uses the 5x5x5 whose cavity makes lines read like 1 3.
+await page.goto(`${url}?p=07-cup&clues=runs`, { waitUntil: 'networkidle' });
+await page.waitForFunction(() => window.__gridstone !== undefined, { polling: 100 });
+await page.waitForTimeout(600);
+await page.locator('.level[data-index="6"]').click();
+await page.waitForTimeout(500);
+await page.screenshot({ path: `${outDir}/29-clues-runs.png` });
 
 await browser.close();
 console.log(`Shots written to ${outDir}/`);
