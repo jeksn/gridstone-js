@@ -1,4 +1,5 @@
 import type { GameStatus, Tool } from '../logic/types';
+import type { WorldInfo } from '../logic/worlds';
 
 export interface HudStats {
   lives: number;
@@ -24,8 +25,8 @@ export interface OverlayContent {
   eyebrow: string;
   title: string;
   body: string;
-  nextLabel: string;
-  showNext: boolean;
+  primaryLabel: string;
+  showPrimary: boolean;
 }
 
 function el<T extends HTMLElement>(id: string): T {
@@ -39,20 +40,29 @@ function el<T extends HTMLElement>(id: string): T {
  * renders the state it is given and forwards button presses to callbacks.
  */
 export class Hud {
-  onPrev: () => void = () => {};
-  onNext: () => void = () => {};
+  onLevels: () => void = () => {};
   onRestart: () => void = () => {};
-  onToggleTool: () => void = () => {};
-  onAgain: () => void = () => {};
-
+  /** Pick a tool outright, from the two visible tool buttons. */
+  onSelectTool: (tool: Tool) => void = () => {};
+  /** Swap between totals and run patterns on the cube faces. */
+  onToggleClues: () => void = () => {};
+  /** The overlay's main button: next puzzle, or another go after a loss. */
+  onPrimary: () => void = () => {};
+  /** Open the rules dialog. */
+  onHelp: () => void = () => {};
+  private readonly worldLabel = el('world-label');
   private readonly nameEl = el('puzzle-name');
   private readonly metaEl = el('puzzle-meta');
   private readonly livesEl = el('lives');
   private readonly toChiselEl = el('to-chisel');
   private readonly progressEl = el('progress');
   private readonly progressBar = this.progressEl.parentElement as HTMLElement;
-  private readonly toolButton = el<HTMLButtonElement>('btn-tool');
-  private readonly toolLabel = el('tool-label');
+  private readonly toolButtons: HTMLButtonElement[] = [
+    el<HTMLButtonElement>('btn-tool-chisel'),
+    el<HTMLButtonElement>('btn-tool-brush'),
+  ];
+  private readonly cluesButton = el<HTMLButtonElement>('btn-clues');
+  private readonly cluesModeEl = el('clues-mode');
   private readonly readoutEl = el('readout');
   private readonly toastEl = el('toast');
   private toastTimer: number | null = null;
@@ -61,26 +71,48 @@ export class Hud {
   private readonly overlayEyebrow = el('overlay-eyebrow');
   private readonly overlayTitle = el('overlay-title');
   private readonly overlayBody = el('overlay-body');
-  private readonly againButton = el<HTMLButtonElement>('btn-again');
-  private readonly continueButton = el<HTMLButtonElement>('btn-continue');
+  private readonly primaryButton = el<HTMLButtonElement>('btn-primary');
 
   private shownLives = -1;
 
   constructor() {
-    el<HTMLButtonElement>('btn-prev').addEventListener('click', () => this.onPrev());
-    el<HTMLButtonElement>('btn-next').addEventListener('click', () => this.onNext());
+    el<HTMLButtonElement>('btn-levels').addEventListener('click', () => this.onLevels());
+    el<HTMLButtonElement>('btn-levels-2').addEventListener('click', () => this.onLevels());
+    el<HTMLButtonElement>('btn-help').addEventListener('click', () => this.onHelp());
     el<HTMLButtonElement>('btn-restart').addEventListener('click', () => this.onRestart());
-    this.toolButton.addEventListener('click', () => this.onToggleTool());
-    this.againButton.addEventListener('click', () => this.onAgain());
-    this.continueButton.addEventListener('click', () => this.onNext());
+    for (const button of this.toolButtons) {
+      // Select, never toggle: pressing the tool that is already up must leave it
+      // up, otherwise the two visible buttons disagree with what they look like.
+      button.addEventListener('click', () => {
+        const tool = button.dataset.tool;
+        if (tool === 'chisel' || tool === 'brush') this.onSelectTool(tool);
+      });
+    }
+    this.cluesButton.addEventListener('click', () => this.onToggleClues());
+    this.primaryButton.addEventListener('click', () => this.onPrimary());
   }
 
-  setPuzzle(name: string, index: number, total: number, size: { w: number; h: number; d: number }): void {
+  setPuzzle(
+    name: string,
+    index: number,
+    total: number,
+    size: { w: number; h: number; d: number },
+    world: WorldInfo,
+  ): void {
     this.hideToast();
+    this.worldLabel.textContent = world.name;
     this.nameEl.textContent = name;
     this.metaEl.textContent =
-      `No. ${index + 1} of ${total} · ${size.w}×${size.h}×${size.d}`;
+      `Sculpture ${index + 1} of ${total} · ${size.w}×${size.h}×${size.d}`;
     this.hideOverlay();
+  }
+
+  /** Show which way the faces are currently labelled. */
+  setClueMode(mode: 'total' | 'runs'): void {
+    const runs = mode === 'runs';
+    this.cluesModeEl.textContent = runs ? 'Runs' : 'Totals';
+    this.cluesButton.dataset.mode = mode;
+    this.cluesButton.setAttribute('aria-pressed', runs ? 'true' : 'false');
   }
 
   setStats(stats: HudStats): void {
@@ -95,12 +127,12 @@ export class Hud {
     this.progressEl.style.width = `${Math.min(100, pct).toFixed(1)}%`;
     this.progressBar.setAttribute('aria-valuenow', pct.toFixed(0));
 
-    this.toolButton.dataset.tool = stats.tool;
-    this.toolLabel.textContent = stats.tool === 'chisel' ? 'Chisel' : 'Brush';
-    this.toolButton.title =
-      stats.tool === 'chisel'
-        ? 'Chisel breaks cubes. Click to switch to the brush (X).'
-        : 'Brush marks keeps. Click to switch to the chisel (X).';
+    // Both buttons stay visible; only the active one is pressed, so the swapped
+    // tool is announced by the switch position rather than by a renamed label.
+    for (const button of this.toolButtons) {
+      const active = button.dataset.tool === stats.tool;
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
   }
 
   private renderLives(lives: number, maxLives: number): void {
@@ -115,16 +147,20 @@ export class Hud {
 
   setHover(hover: HudHover | null): void {
     if (!hover) {
-      this.readoutEl.textContent = 'Point at a cube to see its lines.';
+      this.readoutEl.textContent = 'Point at a cube to read its lines.';
       return;
     }
     const { cell, v, x, z, kept } = hover;
-    const line = (label: string, l: { standing: number; clue: number }) =>
-      `${label} <strong>${l.standing}</strong>/${l.clue}`;
+    // "standing / needed", the same pair the number on the face asks you to
+    // compare. A line that matches gets a tick: that deduction is finished.
+    const line = (label: string, l: { standing: number; clue: number }) => {
+      const done = l.standing === l.clue;
+      return `${label} <strong>${l.standing}</strong>/${l.clue}${done ? ' <span class="done">✓</span>' : ''}`;
+    };
     const note = kept ? ' · <span class="kept">keep</span>' : '';
     this.readoutEl.innerHTML =
-      `(${cell.x + 1}, ${cell.y + 1}, ${cell.z + 1}) · ` +
-      line('row', x) + ' · ' + line('col', z) + ' · ' + line('depth', v) + note;
+      `Cube (${cell.x + 1}, ${cell.y + 1}, ${cell.z + 1}) · ` +
+      line('row', x) + ' · ' + line('column', z) + ' · ' + line('depth', v) + note;
   }
 
   /** Brief message above the readout, for feedback that must not be missed. */
@@ -136,7 +172,7 @@ export class Hud {
     this.toastTimer = window.setTimeout(() => {
       this.toastEl.hidden = true;
       this.toastTimer = null;
-    }, 2600);
+    }, 3200);
   }
 
   hideToast(): void {
@@ -148,17 +184,25 @@ export class Hud {
   }
 
   showOverlay(content: OverlayContent): void {
+    const won = content.kind === 'won';
+    // A win is a display piece: the card sits at the bottom and the camera keeps
+    // working. A loss is still a modal because the run is over.
+    this.overlayEl.classList.toggle('overlay--won', won);
+    this.overlayEl.parentElement?.classList.toggle('is-won', won);
+    this.overlayCard.setAttribute('aria-modal', won ? 'false' : 'true');
     this.overlayCard.classList.toggle('card--lost', content.kind === 'lost');
     this.overlayEyebrow.textContent = content.eyebrow;
     this.overlayTitle.textContent = content.title;
     this.overlayBody.textContent = content.body;
-    this.continueButton.textContent = content.nextLabel;
-    this.continueButton.hidden = !content.showNext;
+    this.primaryButton.textContent = content.primaryLabel;
+    this.primaryButton.hidden = !content.showPrimary;
     this.overlayEl.hidden = false;
   }
 
   hideOverlay(): void {
     this.overlayEl.hidden = true;
+    this.overlayEl.classList.remove('overlay--won');
+    this.overlayEl.parentElement?.classList.remove('is-won', 'is-lost');
   }
 
   get overlayVisible(): boolean {
@@ -181,9 +225,9 @@ export function overlayFor(
       kind: 'won',
       eyebrow: 'Shape revealed',
       title: options.name,
-      body: `Carved in ${options.moves} moves. ${lives}`,
-      nextLabel: 'Next puzzle',
-      showNext: options.hasNext,
+      body: `Carved in ${options.moves} moves. ${lives} Drag the sculpture to turn it around.`,
+      primaryLabel: 'Next puzzle',
+      showPrimary: options.hasNext,
     };
   }
   return {
@@ -191,7 +235,7 @@ export function overlayFor(
     eyebrow: 'Out of lives',
     title: 'The chisel slipped',
     body: 'That cube was part of the sculpture. Start over and carve again.',
-    nextLabel: 'Next puzzle',
-    showNext: options.hasNext,
+    primaryLabel: 'Try again',
+    showPrimary: true,
   };
 }

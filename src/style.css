@@ -1,20 +1,64 @@
-/* Gridstone Carve — HUD chrome only. The block itself is WebGL.
-   No web fonts: a static build stays self-contained and offline-friendly. */
+/* Gridstone Carve — pixel chrome around a real 3D block.
+
+   The look is deliberately not "web app": square corners, chunky ink outlines,
+   hard offset shadows, uppercase monospace and a scanline wash. The block itself
+   stays a clean, lit object so the clue numbers remain the loudest thing on
+   screen.
+
+   A world is two things: an SVG diorama behind the canvas (see ui/Scene.ts) and
+   a small palette of accent variables. Both live off [data-world], so the game
+   and the level select can each show their own world. */
 
 :root {
-  --bg: #101319;
-  --ink: #e9eef7;
-  --muted: #8a99b0;
-  --dim: #5d6b80;
-  --stone: #67809f;
-  --accent: #ff8f45;
-  --accent-dim: #b8632c;
-  --danger: #ff5f6b;
-  --panel: rgba(16, 20, 27, 0.72);
-  --edge: rgba(148, 168, 198, 0.16);
-  --radius: 10px;
-  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* Dark slate chrome: the scene behind it supplies the colour. */
+  --ink: #f3ead4;
+  --ink-soft: #d6c9ae;
+  --muted: #a89a80;
+  --dim: #7a6f5b;
+  --line: #0a0c11;
+  --card: #262b38;
+  --card-solid: #2c3242;
+  --panel: #1b1f28;
+  --edge: #0a0c11;
+  --edge-strong: #59617a;
+  --shadow: 4px 4px 0 #0a0c11;
+  --shadow-lg: 6px 6px 0 rgba(0, 0, 0, 0.75);
+  --stone: #a9c7e8;
+  --keep: #f6c96b;
+  --good: #8ad9a0;
+  --danger: #f06a72;
+
+  --font: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --mono: var(--font);
+
+  /* Workshop is the default accent. Each world block below overrides it. */
+  --world-accent: #c98a4b;
+  --world-accent-2: #f2b168;
+  --world-deep: #8a5a2e;
+}
+
+[data-world='workshop'] {
+  --world-accent: #c98a4b;
+  --world-accent-2: #f2b168;
+  --world-deep: #8a5a2e;
+}
+
+[data-world='cafe'] {
+  --world-accent: #e08a4e;
+  --world-accent-2: #ffc27a;
+  --world-deep: #a85a28;
+}
+
+[data-world='forest'] {
+  --world-accent: #6fbf7a;
+  --world-accent-2: #a7e3a0;
+  --world-deep: #3f7f4b;
+}
+
+[data-world='night'] {
+  --world-accent: #8fa8f0;
+  --world-accent-2: #c3d3ff;
+  --world-deep: #5468b3;
 }
 
 * {
@@ -33,7 +77,7 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--bg);
+  background: #090b10;
   color: var(--ink);
   font-family: var(--font);
   -webkit-font-smoothing: antialiased;
@@ -44,20 +88,67 @@ body {
   position: relative;
   width: 100%;
   height: 100%;
-  /* Vignette keeps the eye on the block. */
-  background:
-    radial-gradient(120% 90% at 50% 30%, #171d27 0%, var(--bg) 62%, #0a0c11 100%);
+  color: var(--ink);
+  background: #090b10;
+  overflow: hidden;
+}
+
+/* The place. Filled with inline SVG by ui/Scene.ts. */
+.scene {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  background: #141824;
+}
+
+.scene svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
 }
 
 #stage {
   position: absolute;
   inset: 0;
+  z-index: 1;
   display: block;
   width: 100%;
   height: 100%;
-  /* The canvas owns all pointer gestures, including touch rotate/zoom. */
   touch-action: none;
-  cursor: crosshair;
+  cursor: default;
+}
+
+/* A cube is under the pointer: the only place where a click does something. */
+#stage.is-targeting {
+  cursor: pointer;
+}
+
+/* CRT wash over the scene and the block. Kept faint: this is a texture, not a
+   filter that changes the colours the puzzle is read by. */
+.scanlines {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.16) 0 1px,
+    transparent 1px 3px
+  );
+  opacity: 0.55;
+  mix-blend-mode: multiply;
+}
+
+/* Vignette keeps the eye in the middle without drawing a frame. */
+#app::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  box-shadow: inset 0 0 150px rgba(0, 0, 0, 0.5);
 }
 
 /* ------------------------------------------------------------------ chrome */
@@ -66,6 +157,7 @@ body {
   position: absolute;
   left: 0;
   right: 0;
+  z-index: 5;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -83,7 +175,7 @@ body {
   bottom: 0;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   padding-bottom: max(14px, env(safe-area-inset-bottom));
   text-align: center;
 }
@@ -94,30 +186,38 @@ body {
 
 .title {
   min-width: 0;
+  padding-top: 2px;
 }
 
 .eyebrow {
-  margin: 0 0 2px;
+  margin: 0 0 4px;
   font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.16em;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--world-accent-2);
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
 }
 
 h1 {
   margin: 0;
-  font-size: clamp(20px, 3.4vw, 30px);
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.1;
+  font-size: clamp(20px, 3.2vw, 28px);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1.05;
+  text-transform: uppercase;
+  text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.75);
 }
 
 .meta {
-  margin: 4px 0 0;
+  margin: 5px 0 0;
   font-family: var(--mono);
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
 }
 
 .buttons {
@@ -126,51 +226,114 @@ h1 {
   flex: 0 0 auto;
 }
 
+/* Every control is a chunky little cartridge: thick ink border, hard shadow,
+   no rounding. The offset shadow is the pixel-art substitute for a bevel. */
 button {
   font: inherit;
-  font-size: 13px;
-  color: var(--ink);
-  background: var(--panel);
-  border: 1px solid var(--edge);
-  border-radius: var(--radius);
-  padding: 8px 12px;
-  min-width: 38px;
-  min-height: 38px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #15171d;
+  background: #ded2b8;
+  border: 3px solid var(--line);
+  border-radius: 0;
+  padding: 9px 13px;
+  min-width: 40px;
+  min-height: 40px;
   cursor: pointer;
-  backdrop-filter: blur(8px);
-  transition: background 120ms ease, border-color 120ms ease, transform 60ms ease;
+  box-shadow: var(--shadow);
+  transition: transform 60ms ease, box-shadow 60ms ease, background 60ms ease;
 }
 
 button:hover {
-  background: rgba(38, 48, 64, 0.86);
-  border-color: rgba(148, 168, 198, 0.34);
+  background: #f2e6ca;
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 var(--line);
 }
 
 button:active {
-  transform: translateY(1px);
+  transform: translate(4px, 4px);
+  box-shadow: 0 0 0 var(--line);
 }
 
 button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 3px solid var(--world-accent-2);
+  outline-offset: 3px;
+}
+
+.btn-primary {
+  background: var(--world-accent);
+  color: #12141a;
+  box-shadow: var(--shadow), inset 0 -4px 0 rgba(0, 0, 0, 0.22);
+}
+
+.btn-primary:hover {
+  background: var(--world-accent-2);
+}
+
+.btn-ghost {
+  background: #2a2e3a;
+  color: var(--ink);
+}
+
+.btn-ghost:hover {
+  background: #363c4c;
+}
+
+/* The long label is friendlier, the short one keeps the top bar off the title on
+   a narrow phone. */
+.btn-help__short {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .btn-help__long {
+    display: none;
+  }
+
+  .btn-help__short {
+    display: inline;
+  }
+}
+
+kbd {
+  display: inline-block;  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  background: #151821;
+  border: 2px solid #05060a;
+  box-shadow: 2px 2px 0 #05060a;
+  padding: 1px 5px;
+  margin-right: 2px;
+  text-transform: uppercase;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  color: var(--world-accent-2);
 }
 
 /* ------------------------------------------------------------------- panel */
 
 .panel {
   position: absolute;
+  z-index: 5;
   top: 50%;
   left: max(18px, env(safe-area-inset-left));
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  width: 168px;
+  gap: 11px;
+  width: 190px;
   padding: 14px;
-  background: var(--panel);
-  border: 1px solid var(--edge);
-  border-radius: 14px;
-  backdrop-filter: blur(10px);
+  background: rgba(27, 31, 40, 0.94);
+  border: 3px solid var(--line);
+  box-shadow: var(--shadow-lg);
 }
 
 .stat {
@@ -182,16 +345,19 @@ button:focus-visible {
 
 .stat__label {
   font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.12em;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
 }
 
 .stat__value {
   font-family: var(--mono);
-  font-size: 18px;
+  font-size: 20px;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
+  color: var(--ink);
 }
 
 .lives {
@@ -201,68 +367,234 @@ button:focus-visible {
 }
 
 .life {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  transform: rotate(45deg);
-  background: var(--accent);
-  box-shadow: 0 0 8px rgba(255, 143, 69, 0.45);
-  transition: background 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
+  width: 12px;
+  height: 12px;
+  background: var(--world-accent);
+  border: 2px solid var(--line);
+  box-shadow: inset -2px -2px 0 rgba(0, 0, 0, 0.32);
 }
 
 .life--spent {
   background: transparent;
-  border: 1px solid var(--dim);
+  border-color: var(--dim);
   box-shadow: none;
-  opacity: 0.65;
+  opacity: 0.8;
 }
 
 .progress {
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(148, 168, 198, 0.16);
+  height: 10px;
+  background: #10131a;
+  border: 2px solid var(--line);
   overflow: hidden;
 }
 
 .progress__fill {
   height: 100%;
   width: 0%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent-dim), var(--accent));
-  transition: width 220ms cubic-bezier(0.22, 0.8, 0.3, 1);
+  background: repeating-linear-gradient(
+    90deg,
+    var(--world-accent) 0 6px,
+    transparent 6px 9px
+  );
+  transition: width 220ms steps(8, end);
+}
+
+/* Two tools, always both visible: a single button that renames itself made the
+   swap invisible, and the second tool is half the game. */
+.tools {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 2px;
+  padding: 4px;
+  background: #10131a;
+  border: 2px solid var(--line);
 }
 
 .tool {
   display: flex;
   align-items: center;
-  gap: 8px;
-  justify-content: flex-start;
-  width: 100%;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 4px;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 10px;
   letter-spacing: 0.04em;
+  color: var(--muted);
+  background: transparent;
+  border: 2px solid transparent;
+  box-shadow: none;
+  text-transform: uppercase;
+}
+
+.tool:hover {
+  background: #20242e;
+  border-color: #05060a;
+  box-shadow: none;
+  transform: none;
+}
+
+.tool:active {
+  transform: none;
+}
+
+.tool[aria-pressed='true'] {
+  background: var(--card-solid);
+  color: var(--ink);
+  border-color: var(--line);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.28);
 }
 
 .tool__dot {
   width: 9px;
   height: 9px;
-  border-radius: 2px;
+  background: var(--dim);
+  border: 2px solid #05060a;
+}
+
+.tool[data-tool='chisel'] .tool__dot {
   background: var(--stone);
-  transition: background 140ms ease;
 }
 
 .tool[data-tool='brush'] .tool__dot {
-  background: var(--accent);
+  background: var(--keep);
 }
 
-.tool kbd {
-  margin-left: auto;
+.tool[aria-pressed='true'][data-tool='brush'] .tool__dot {
+  background: var(--keep);
+}
+
+/* Clue style: a quiet row under the tools, because it changes how the block is
+   read rather than what a press does. */
+.clues {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 5px 8px;
   font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: transparent;
+  border: 2px dashed var(--edge-strong);
+  box-shadow: none;
+}
+
+.clues:hover {
+  background: #20242e;
+  color: var(--ink-soft);
+  transform: none;
+  box-shadow: none;
+}
+
+.clues__mode {
   font-size: 10px;
-  color: var(--dim);
-  border: 1px solid var(--edge);
-  border-radius: 4px;
-  padding: 1px 4px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: var(--world-accent-2);
+}
+
+/* ----------------------------------------------------------- slice grips */
+
+.slice-handles {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.slice-handle {
+  --axis: var(--world-accent-2);
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 56px;
+  height: 56px;
+  padding: 4px;
+  font-family: var(--mono);
+  color: var(--ink);
+  background: rgba(20, 23, 31, 0.94);
+  border: 3px solid var(--line);
+  box-shadow: var(--shadow);
+  transform: translate(-50%, -50%);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.slice-handle::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  right: 6px;
+  height: 4px;
+  background: var(--axis);
+}
+
+.slice-handle[data-axis='x'] {
+  --axis: #ff9d5c;
+}
+
+.slice-handle[data-axis='y'] {
+  --axis: #8ad9a0;
+}
+
+.slice-handle[data-axis='z'] {
+  --axis: #8fa8f0;
+}
+
+.slice-handle__axis {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--axis);
+}
+
+.slice-handle__value {
+  font-size: 8px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.slice-handle[data-sliced='true'] {
+  border-color: var(--axis);
+}
+
+.slice-handle:hover {
+  background: #20242e;
+  border-color: var(--axis);
+}
+
+.slice-handle:active {
+  cursor: grabbing;
+}
+
+.slice-handle:focus-visible {
+  outline: 3px solid var(--axis);
+  outline-offset: 3px;
+}
+
+.slice-handle:focus:not(:focus-visible) {
+  outline: none;
+}
+
+#app.is-menu .slice-handles,
+#app.is-won .slice-handles {
+  display: none;
 }
 
 /* ---------------------------------------------------------------- readouts */
@@ -270,30 +602,35 @@ button:focus-visible {
 .readout {
   margin: 0;
   font-family: var(--mono);
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 11px;
+  color: var(--ink-soft);
   min-height: 1.4em;
-  padding: 6px 12px;
-  background: var(--panel);
-  border: 1px solid var(--edge);
-  border-radius: 999px;
-  backdrop-filter: blur(8px);
+  padding: 8px 14px;
+  background: rgba(20, 23, 31, 0.92);
+  border: 2px solid var(--line);
+  box-shadow: var(--shadow);
 }
 
 .readout strong {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 800;
 }
 
 .readout .kept {
-  color: var(--accent);
+  color: var(--keep);
+}
+
+.readout .done {
+  color: var(--good);
 }
 
 .hint {
   margin: 0;
   font-family: var(--mono);
-  font-size: 11px;
-  color: var(--dim);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
 }
 
 /* ---------------------------------------------------------------- overlay */
@@ -301,47 +638,254 @@ button:focus-visible {
 .overlay {
   position: absolute;
   inset: 0;
+  z-index: 12;
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(8, 10, 14, 0.62);
-  backdrop-filter: blur(3px);
-  animation: fade 220ms ease both;
+  background: rgba(7, 9, 13, 0.72);
+  animation: fade 160ms steps(3, end) both;
 }
 
 .card {
-  width: min(420px, 100%);
-  padding: 24px;
+  width: min(430px, 100%);
+  padding: 26px 24px;
   text-align: center;
-  background: rgba(20, 25, 34, 0.96);
-  border: 1px solid var(--edge);
-  border-radius: 18px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
-  animation: rise 260ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  background: var(--panel);
+  border: 3px solid var(--line);
+  box-shadow: var(--shadow-lg), inset 0 0 0 3px rgba(255, 255, 255, 0.04);
+  animation: rise 200ms steps(4, end) both;
 }
 
 .card h2 {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   font-size: 26px;
-  letter-spacing: -0.01em;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
 }
 
 .card__body {
-  margin: 10px 0 20px;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.5;
+  margin: 12px 0 22px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .card__buttons {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   justify-content: center;
   flex-wrap: wrap;
 }
 
 .card--lost .eyebrow {
   color: var(--danger);
+}
+
+/* A win is not a modal: the card docks at the bottom and lets pointer events
+   through everywhere else, so the finished sculpture can still be turned and
+   zoomed. The status panel and readout have nothing left to say, so they step
+   out and give the card the bottom of the screen. */
+.overlay--won {
+  place-items: end center;
+  padding: 18px max(18px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom))
+    max(18px, env(safe-area-inset-left));
+  background: transparent;
+  pointer-events: none;
+  animation: none;
+}
+
+.overlay--won .card {
+  pointer-events: auto;
+  width: min(560px, 100%);
+  padding: 16px 20px;
+  text-align: left;
+}
+
+.overlay--won .card h2 {
+  margin-top: 2px;
+  font-size: 22px;
+}
+
+.overlay--won .card__body {
+  margin: 6px 0 14px;
+  font-size: 12.5px;
+}
+
+.overlay--won .card__buttons {
+  justify-content: flex-start;
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  /* A short landscape screen has no bottom room left; dock the result to the
+     top-right so the sculpture keeps the middle. */
+  .overlay--won {
+    place-items: start end;
+    padding-top: 12px;
+  }
+
+  .overlay--won .card {
+    width: min(300px, 44vw);
+    padding: 12px 14px;
+  }
+
+  .overlay--won .card__body {
+    margin: 4px 0 8px;
+  }
+}
+
+/* ------------------------------------------------------------------ modal */
+
+.modal {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  /* `safe` falls back to the start when the panel is taller than the viewport,
+     so a phone can always scroll to the top of the rules card. */
+  align-items: safe center;
+  justify-items: center;
+  padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  background: rgba(7, 9, 13, 0.82);
+  animation: fade 140ms steps(3, end) both;
+}
+
+.modal__panel {
+  width: min(760px, 100%);
+  padding: 26px clamp(20px, 4vw, 36px) 30px;
+  background: var(--panel);
+  border: 3px solid var(--line);
+  box-shadow: var(--shadow-lg), inset 0 0 0 3px rgba(255, 255, 255, 0.04);
+  animation: rise 200ms steps(4, end) both;
+}
+
+.modal__panel:focus {
+  outline: none;
+}
+
+.modal__head {
+  text-align: center;
+  margin-bottom: 22px;
+}
+
+.modal__panel h2 {
+  margin: 2px 0 0;
+  font-size: clamp(24px, 4vw, 34px);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.help {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px 24px;
+  margin-bottom: 24px;
+}
+
+.help__block {
+  padding: 14px 16px;
+  background: #151922;
+  border: 2px solid #05060a;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.03);
+}
+
+.help__block:nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+.help__block h3 {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--world-accent-2);
+}
+
+.help__no {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 2px 5px;
+  color: #12141a;
+  background: var(--world-accent);
+  border: 2px solid #05060a;
+}
+
+.help__block p {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+
+.help__block p:last-child {
+  margin-bottom: 0;
+}
+
+.help__aside {
+  font-size: 11.5px !important;
+  color: var(--muted) !important;
+  border-top: 2px dashed #333947;
+  padding-top: 10px;
+}
+
+.help__aside b {
+  color: var(--ink);
+}
+
+.help__tools {
+  display: grid;
+  gap: 10px;
+}
+
+.help__tool {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.help__tool .tool__dot {
+  margin-top: 4px;
+  flex: 0 0 auto;
+}
+
+.tool__dot--chisel {
+  background: var(--stone) !important;
+}
+
+.tool__dot--brush {
+  background: var(--keep) !important;
+}
+
+.help__tool b {
+  display: block;
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.help__tool p {
+  margin: 2px 0 0 !important;
+  font-size: 11.5px !important;
+}
+
+.help__keys {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.modal__panel > .btn-primary {
+  display: block;
+  margin: 0 auto;
+  padding: 12px 30px;
 }
 
 @keyframes fade {
@@ -353,13 +897,14 @@ button:focus-visible {
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(8px);
   }
 }
 
 .fallback {
   position: absolute;
   inset: 0;
+  z-index: 40;
   display: grid;
   place-items: center;
   margin: 0;
@@ -371,39 +916,38 @@ button:focus-visible {
 .toast {
   position: absolute;
   left: 50%;
-  bottom: calc(64px + env(safe-area-inset-bottom));
+  z-index: 30;
+  /* Clear of the footer (readout + hint): a notice hidden behind the readout is
+     a notice nobody reads, and a refused chisel must never look silent. */
+  bottom: calc(104px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  max-width: min(420px, calc(100% - 32px));
-  padding: 9px 16px;
+  max-width: min(440px, calc(100% - 32px));
+  padding: 10px 16px;
   font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
   text-align: center;
-  border-radius: 999px;
-  /* Saturated rather than dark: on a near-black stage a dark pill is invisible. */
-  border: 1px solid rgba(255, 120, 132, 0.85);
-  background: rgba(96, 30, 42, 0.96);
-  color: #ffe6e9;
-  box-shadow: 0 10px 34px rgba(255, 70, 90, 0.28), 0 2px 10px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(8px);
+  border: 3px solid var(--line);
+  background: #f7dfe1;
+  color: #7d1f28;
+  box-shadow: var(--shadow);
   /* No entrance animation: this is a penalty notice, it has to be readable on
-     the frame it appears. An animated opacity left it invisible in practice. */
+     the frame it appears. */
   pointer-events: none;
-  z-index: 5;
 }
 
 .toast[data-kind='good'] {
-  border-color: rgba(255, 190, 120, 0.85);
-  background: rgba(88, 54, 20, 0.96);
-  color: #ffeada;
-  box-shadow: 0 10px 34px rgba(255, 150, 70, 0.24), 0 2px 10px rgba(0, 0, 0, 0.5);
+  background: #ffefd0;
+  color: #6f4708;
 }
 
 @media (max-width: 720px) {
   .toast {
-    bottom: calc(196px + env(safe-area-inset-bottom));
-    font-size: 11px;
+    /* On a phone the status panel sits across the bottom. The notice has to sit
+       above it, not on top of the lives row it is reporting about. */
+    bottom: calc(240px + env(safe-area-inset-bottom));
+    font-size: 10px;
   }
 }
 
@@ -425,14 +969,393 @@ button:focus-visible {
   }
 }
 
-/* Narrow screens: park the panel under the title, tighten the chrome. */
+/* ------------------------------------------------------------- start screen */
+
+/* The level select is its own screen: the in-game chrome steps out so the
+   drifting block and the world diorama can carry the title. */
+#app.is-menu .bar,
+#app.is-menu .panel,
+#app.is-menu .toast {
+  display: none !important;
+}
+
+/* The victory card owns the bottom of the screen; the live-run chrome would
+   just compete with it. The top bar stays so Levels and Restart remain one
+   click away. */
+#app.is-won .panel,
+#app.is-won .bar--bottom,
+#app.is-won .toast {
+  display: none !important;
+}
+
+.menu {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  align-items: safe center;
+  justify-items: center;
+  padding: max(22px, env(safe-area-inset-top)) 20px max(22px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  background:
+    radial-gradient(80% 60% at 50% 0%, rgba(0, 0, 0, 0) 0%, rgba(6, 8, 12, 0.35) 100%),
+    rgba(8, 10, 15, 0.8);
+  animation: fade 140ms steps(3, end) both;
+}
+
+.menu__inner {
+  width: min(940px, 100%);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.menu__head {
+  text-align: center;
+}
+
+/* A row of blocky pixels: the title screen's own little skyline. */
+.menu__marquee {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 6px;
+  height: 30px;
+  margin-bottom: 16px;
+}
+
+.menu__marquee span {
+  display: block;
+  width: 20px;
+  height: 20px;
+  background: var(--world-accent);
+  border: 2px solid #05060a;
+  box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.24);
+}
+
+.menu__marquee span:nth-child(3n + 1) {
+  background: var(--world-accent-2);
+  height: 26px;
+}
+
+.menu__marquee span:nth-child(3n + 2) {
+  background: var(--world-accent);
+  height: 14px;
+}
+
+.menu__marquee span:nth-child(4n) {
+  background: var(--world-deep);
+  height: 30px;
+}
+
+.menu__title {
+  margin: 4px 0 0;
+  font-size: clamp(32px, 6vw, 58px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-shadow: 3px 3px 0 #05060a, 6px 6px 0 var(--world-deep);
+}
+
+.menu__title span {
+  color: var(--world-accent-2);
+}
+
+.menu__blurb {
+  margin: 16px auto 0;
+  max-width: 54ch;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.menu__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+
+.menu__actions .btn-primary {
+  font-size: 12px;
+  padding: 12px 26px;
+}
+
+.menu__progress {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.menu__progress p {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.menu__bar {
+  width: min(240px, 50%);
+  height: 10px;
+  background: #10131a;
+  border: 2px solid var(--line);
+}
+
+.menu__bar-fill {
+  height: 100%;
+  width: 0%;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--world-accent) 0 6px,
+    transparent 6px 9px
+  );
+  transition: width 220ms steps(8, end);
+}
+
+/* World tabs: one row, like a cartridge shelf. */
+.worlds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.world-tab {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas:
+    'no count'
+    'name name';
+  gap: 4px 10px;
+  padding: 10px 12px 11px;
+  text-align: left;
+  background: #1a1e27;
+  color: var(--muted);
+  border: 3px solid var(--line);
+  box-shadow: var(--shadow);
+}
+
+.world-tab:hover {
+  background: #232835;
+  color: var(--ink-soft);
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 var(--line);
+}
+
+.world-tab[aria-selected='true'] {
+  background: var(--world-deep);
+  color: var(--ink);
+  border-color: var(--line);
+  box-shadow: var(--shadow), inset 0 -4px 0 rgba(0, 0, 0, 0.25);
+}
+
+.world-tab[aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 7px;
+  height: 7px;
+  background: var(--world-accent-2);
+}
+
+.world-tab__no {
+  grid-area: no;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--world-accent-2);
+}
+
+.world-tab__name {
+  grid-area: name;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.world-tab__count {
+  grid-area: count;
+  justify-self: end;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.world-tab[aria-selected='true'] .world-tab__count {
+  color: var(--ink-soft);
+}
+
+.world-tab--done .world-tab__count {
+  color: var(--good);
+}
+
+/* World panel */
+.world-panel {
+  padding: 18px;
+  background: rgba(20, 24, 32, 0.94);
+  border: 3px solid var(--line);
+  box-shadow: var(--shadow-lg);
+}
+
+.world-panel__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.world-panel__head h2 {
+  margin: 0;
+  font-size: clamp(20px, 3vw, 28px);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.world-panel__count {
+  margin: 0;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--world-accent-2);
+}
+
+.world-panel__blurb {
+  margin: 10px 0 16px;
+  max-width: 78ch;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.menu__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 12px;
+}
+
+.level {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  grid-template-areas:
+    'glyph no tick'
+    'glyph name tick'
+    'glyph meta meta';
+  gap: 1px 10px;
+  align-content: center;
+  padding: 11px 12px;
+  min-height: 76px;
+  text-align: left;
+  background: var(--card);
+  color: var(--ink);
+  border: 3px solid var(--line);
+  box-shadow: var(--shadow);
+}
+
+.level:hover {
+  background: #303746;
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 var(--line);
+}
+
+.level:active {
+  transform: translate(3px, 3px);
+  box-shadow: 0 0 0 var(--line);
+}
+
+.level__glyph {
+  grid-area: glyph;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(4, 1fr);
+  gap: 2px;
+  align-self: center;
+  width: 44px;
+  height: 44px;
+  padding: 3px;
+  background: #10131a;
+  border: 2px solid #05060a;
+}
+
+.level__glyph i {
+  display: block;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.level__glyph i.on {
+  background: var(--world-accent);
+  box-shadow: inset -1px -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+.level--solved .level__glyph i.on {
+  background: var(--good);
+}
+
+.level__no {
+  grid-area: no;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.level__name {
+  grid-area: name;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.level__meta {
+  grid-area: meta;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.level__tick {
+  grid-area: tick;
+  justify-self: end;
+  align-self: start;
+  color: var(--good);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.level--solved .level__name {
+  color: var(--good);
+}
+
+.level--current {
+  border-color: var(--world-accent-2);
+  box-shadow: 0 0 0 3px var(--world-accent), var(--shadow);
+}
+
 @media (max-width: 720px) {
   .panel {
     top: auto;
-    bottom: calc(64px + env(safe-area-inset-bottom));
+    bottom: calc(66px + env(safe-area-inset-bottom));
     left: 50%;
     transform: translateX(-50%);
-    width: min(320px, calc(100% - 32px));
+    width: min(340px, calc(100% - 28px));
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
@@ -449,8 +1372,16 @@ button:focus-visible {
     order: 3;
   }
 
-  .tool {
+  .tools {
     order: 4;
+    flex: 1 1 100%;
+    margin-top: 0;
+  }
+
+  /* Under the tools on a phone: it changes how the block is read, so it belongs
+     with the other controls rather than between the stats. */
+  .clues {
+    order: 5;
     flex: 1 1 100%;
   }
 
@@ -459,6 +1390,165 @@ button:focus-visible {
   }
 
   .readout {
-    font-size: 11px;
+    font-size: 10px;
+  }
+
+  .slice-handle {
+    width: 60px;
+    height: 60px;
+  }
+
+  .slice-handle__axis {
+    font-size: 20px;
+  }
+
+  .overlay--won {
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+  }
+
+  .overlay--won .card {
+    padding: 14px 16px;
+  }
+
+  .overlay--won .card h2 {
+    font-size: 20px;
+  }
+
+  .eyebrow,
+  .meta {
+    font-size: 9.5px;
+  }
+
+  .bar--top {
+    gap: 8px;
+  }
+
+  .buttons {
+    gap: 6px;
+  }
+
+  .buttons button {
+    padding: 8px 9px;
+    min-width: 34px;
+    font-size: 9px;
+  }
+
+  .help {
+    grid-template-columns: 1fr;
+  }
+
+  .help__block:nth-child(3) {
+    grid-column: auto;
+  }
+
+  .menu {
+    place-items: start center;
+  }
+
+  .menu__marquee {
+    height: 24px;
+  }
+
+  .menu__marquee span {
+    width: 15px;
+    height: 15px;
+  }
+
+  .menu__marquee span:nth-child(3n + 1) {
+    height: 20px;
+  }
+
+  .menu__marquee span:nth-child(4n) {
+    height: 24px;
+  }
+
+  .menu__grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+
+  .worlds {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .menu__bar {
+    width: 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .level {
+    grid-template-columns: 40px 1fr auto;
+    min-height: 68px;
+    padding: 9px;
+  }
+
+  .level__glyph {
+    width: 38px;
+    height: 38px;
+  }
+
+  .level__name {
+    font-size: 12.5px;
+  }
+
+  .world-panel {
+    padding: 13px;
+  }
+}
+
+/* Very narrow phones: the title and three buttons share one row, so both give a
+   little ground. The block still gets the middle of the screen. */
+@media (max-width: 360px) {
+  .bar--top {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+
+  h1 {
+    font-size: 17px;
+  }
+
+  .meta {
+    font-size: 9px;
+  }
+
+  .buttons {
+    gap: 5px;
+  }
+
+  .buttons button {
+    padding: 7px 7px;
+    min-width: 30px;
+    font-size: 8.5px;
+  }
+}
+
+/* Short landscape phones: the bottom panel used to sit over the block and the
+   slice grips. Turn it into a compact left column, and let the grips use the
+   middle of the screen. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .panel {
+    top: 50%;
+    bottom: auto;
+    left: max(10px, env(safe-area-inset-left));
+    transform: translateY(-50%);
+    width: 190px;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .panel .progress,
+  .panel .tools,
+  .panel .clues,
+  .panel .stat {
+    order: 0;
+    flex: 1 1 auto;
+  }
+
+  .bar--bottom {
+    display: none;
   }
 }
