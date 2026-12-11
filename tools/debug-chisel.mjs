@@ -70,7 +70,7 @@ const blank = await page.evaluate(([cx, cy]) => {
         const px = left + (v.x * 0.5 + 0.5) * width;
         const py = top + (-v.y * 0.5 + 0.5) * height;
         const hit = app.pointer.cellAtClientPoint(px, py);
-        if (hit && hit.x === x && hit.y === y && hit.z === z) return { px, py, cell: { x, y, z } };
+        if (hit && hit.cell.x === x && hit.cell.y === y && hit.cell.z === z) return { px, py, cell: { x, y, z } };
       }
     }
   }
